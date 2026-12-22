@@ -350,7 +350,7 @@ function paintDisc(cv, info, seed) {
 // ---------- Fiche ----------
 const card = $('card'), sleeve = $('sleeve'), disc = $('disc');
 const EASE = 'cubic-bezier(.22,.8,.2,1)';
-let closing = false;
+let closing = false, openedAt = 0;
 
 function fromFlow() {            // place et taille de la pochette dans la roue, vues depuis la fiche
   const face = live.get(shown)?.querySelector('.face');
@@ -382,6 +382,7 @@ function openCard(i) {
   disc.hidden = !info;
   if (info) paintDisc(disc, info, d.title);
   card.hidden = false;
+  openedAt = performance.now();
   card.scrollTop = 0;
   for (const el of [flow, bar]) el.inert = true;
   card.focus({ preventScroll: true });
@@ -416,7 +417,8 @@ async function closeCard() {
   flow.focus({ preventScroll: true });
   closing = false;
 }
-card.addEventListener('click', closeCard);
+// le toucher qui ouvre la fiche produit aussi un « clic » : on l'ignore
+card.addEventListener('click', () => { if (performance.now() - openedAt > 450) closeCard(); });
 
 // ---------- Doigt et souris ----------
 let drag = null;
