@@ -31,6 +31,10 @@ jobs:
         run: |
           mkdir _site
           cp index.html icon.svg apple-touch-icon.png icon-512.png manifest.webmanifest _site/
+          V="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          sed -i "s/const VERSION = 'dev'/const VERSION = '$V'/" _site/index.html
+          grep -q "$V" _site/index.html
+          echo "$V" > _site/version.txt
           cat > "$RUNNER_TEMP/collection.mjs" <<'EOF'
           import { writeFile } from 'node:fs/promises';
 

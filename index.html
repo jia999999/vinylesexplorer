@@ -246,6 +246,21 @@ addEventListener('keydown', e => {
 bar.addEventListener('input', () => go(+bar.value));
 addEventListener('resize', layout);
 
+// ---------- Mise à jour automatique ----------
+const VERSION = 'dev';           // remplacé par un numéro à chaque publication
+async function checkUpdate() {
+  if (VERSION === 'dev' || document.hidden) return;
+  try {
+    const r = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' });
+    const v = r.ok ? (await r.text()).trim() : '';
+    // l'adresse change avec la version : l'appareil ne peut pas ressortir l'ancienne page
+    if (/^[\d-]+$/.test(v) && v !== VERSION && new URLSearchParams(location.search).get('v') !== v)
+      location.replace('./?v=' + v);
+  } catch {}                     // hors ligne : on garde la version actuelle
+}
+document.addEventListener('visibilitychange', checkUpdate);
+addEventListener('pageshow', checkUpdate);
+
 // ---------- Chargement ----------
 function demo() {
   const names = ['Aurore', 'Bitume', 'Cascade', 'Dérive', 'Écho', 'Falaise', 'Givre', 'Horizon',
