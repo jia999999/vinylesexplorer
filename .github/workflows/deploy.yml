@@ -74,7 +74,10 @@ jobs:
             pages = data.pagination.pages;
             for (const { basic_information: b } of data.releases) {
               discs.push({ title: b.title, artist: artists(b.artists), year: b.year || 0,
-                           cover: b.cover_image || b.thumb || '' });
+                           cover: b.cover_image || b.thumb || '',
+                           tags: [...new Set([...(b.genres || []), ...(b.styles || [])])],
+                           formats: (b.formats || []).map(f => ({ name: f.name || '', text: f.text || '',
+                                                                  desc: f.descriptions || [] })) });
             }
             await wait(1100);   // limite de Discogs : 60 requêtes par minute
           }
