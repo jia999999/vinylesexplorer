@@ -31,6 +31,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html icon.svg apple-touch-icon.png icon-512.png manifest.webmanifest _site/
+          cp -r etiquettes _site/
           V="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           sed -i "s/const VERSION = 'dev'/const VERSION = '$V'/" _site/index.html
           grep -q "$V" _site/index.html
@@ -116,6 +117,7 @@ jobs:
                   ? [{ ...line(t), h: 1 }, ...t.sub_tracks.map(line)] : [line(t)]);
               const labels = {};
               for (const [n, { f, from, ...circle }] of Object.entries(chosen[id] || {})) {
+                if (circle.u) { labels[n] = circle; continue; }   // photo envoyée à la main, dans « etiquettes »
                 // « from » : la photo vient d'un autre pressage du même album
                 if (from && !elsewhere[from]) { await wait(1100); elsewhere[from] = (await get(`/releases/${from}`)).images; }
                 const u = ((from ? elsewhere[from] : r.images) || []).map(i => i.uri).find(u => fileOf(u || '') === f);
