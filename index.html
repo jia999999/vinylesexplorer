@@ -76,12 +76,10 @@
   #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
   #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; }
   #wax { display: block; width: 100%; height: 100%; will-change: transform; }
-  /* reflet de la lumière : il reste en place pendant que le disque tourne */
-  #disc::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
-           background: conic-gradient(from 20deg, transparent, rgba(255,255,255,.16) 8%, transparent 17%,
-                       transparent 50%, rgba(255,255,255,.12) 58%, transparent 67%); }
+  /* lumière : elle reste en place pendant que le disque tourne dessous */
+  #light { position: absolute; inset: 0; width: 100%; height: 100%; }
   #sleeve { position: absolute; left: 0; top: 0; width: var(--d); height: var(--d); overflow: hidden;
-            background: #1b1b1d; transform-origin: 0 0; box-shadow: 0 0 14px rgba(0,0,0,.45); --s: var(--d); }
+            background: #1b1b1d; transform-origin: 0 0; box-shadow: 3px 0 16px rgba(0,0,0,.6); --s: var(--d); }
   #sleeve img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   #text { min-width: 0; cursor: auto; }
   #text h1 { font-size: clamp(24px, calc(var(--d) * .115), 44px); line-height: 1.12; letter-spacing: -.01em;
@@ -139,7 +137,7 @@
 <p id="note"></p>
 
 <div id="card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="name" hidden>
-  <div id="art"><div id="disc" aria-hidden="true"><canvas id="wax"></canvas></div><div id="sleeve"></div></div>
+  <div id="art"><div id="disc" aria-hidden="true"><canvas id="wax"></canvas><canvas id="light"></canvas></div><div id="sleeve"></div></div>
   <div id="text"><h1 id="name"></h1><h2 id="by"></h2><p id="year"></p><div id="tracks"></div></div>
   <button id="close" type="button" aria-label="Fermer"></button>
 </div>
@@ -323,34 +321,38 @@ function readDisc(d) {
   return { colors: ['#1d1d1f'], clear: false, look: '' };
 }
 
-function paintDisc(cv, info, seed) {
-  const N = 900, R = N / 2, g = cv.getContext('2d');
-  cv.width = cv.height = N;
+// Dessine deux couches : la matière (elle tourne) et la lumière (elle ne bouge pas).
+// « parts » : durée relative de chaque morceau de la face A, pour placer les séparations.
+function paintDisc(wax, light, info, seed, parts, N) {
+  const R = N / 2, g = wax.getContext('2d', { willReadFrequently: true }), h = light.getContext('2d');
+  wax.width = wax.height = light.width = light.height = N;
   let s = 7;
   for (const c of seed) s = (s * 31 + c.charCodeAt(0)) >>> 0;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const ring = (r, w, c) => { g.beginPath(); g.arc(R, R, r, 0, 7); g.lineWidth = w; g.strokeStyle = c; g.stroke(); };
   g.beginPath(); g.arc(R, R, R - 1, 0, 7); g.clip();
-  const shine = (stops, a) => {
-    const c = g.createConicGradient(a, R, R);
-    stops.forEach(([p, v]) => c.addColorStop(p, v));
-    g.fillStyle = c; g.fillRect(0, 0, N, N);
-  };
+
   if (info.cd) {
+    const shine = (c, a, stops) => {
+      const q = c.createConicGradient(a, R, R);
+      stops.forEach(([p, v]) => q.addColorStop(p, v));
+      c.fillStyle = q; c.beginPath(); c.arc(R, R, R - 1, 0, 7); c.fill();
+    };
     g.fillStyle = '#c4c8ce'; g.fillRect(0, 0, N, N);
-    shine([[0, '#ffffff00'], [.06, '#8fd3ff88'], [.1, '#a6f0b588'], [.14, '#fff3a088'], [.18, '#ffb0c888'], [.24, '#ffffff00'],
-           [.5, '#ffffff00'], [.56, '#ffb0c888'], [.6, '#fff3a088'], [.64, '#a6f0b588'], [.68, '#8fd3ff88'], [.74, '#ffffff00'], [1, '#ffffff00']], -1.15);
-    ring(R - 4, 7, '#eef1f588'); ring(R - 14, 1.5, '#00000030');
+    shine(g, -1.15, [[0, '#ffffff00'], [.06, '#8fd3ff88'], [.1, '#a6f0b588'], [.14, '#fff3a088'], [.18, '#ffb0c888'], [.24, '#ffffff00'],
+      [.5, '#ffffff00'], [.56, '#ffb0c888'], [.6, '#fff3a088'], [.64, '#a6f0b588'], [.68, '#8fd3ff88'], [.74, '#ffffff00'], [1, '#ffffff00']]);
+    g.lineWidth = N / 130; g.strokeStyle = '#eef1f588'; g.beginPath(); g.arc(R, R, R * .99, 0, 7); g.stroke();
+    shine(h, -1.2, [[0, '#ffffff00'], [.08, '#ffffff38'], [.17, '#ffffff00'], [.5, '#ffffff00'], [.58, '#ffffff28'], [.67, '#ffffff00'], [1, '#ffffff00']]);
     return;
   }
+
+  // ----- pigment -----
   const cs = info.colors.length ? info.colors : ['#dfe7ea'], bare = !info.colors.length;
-  // fond : légèrement transparent pour les vinyles translucides
-  g.globalAlpha = bare ? .34 : info.clear ? .86 : 1;
+  g.globalAlpha = bare ? .36 : info.clear ? .88 : 1;
   g.fillStyle = cs[0]; g.fillRect(0, 0, N, N);
   const others = cs.length > 1 ? cs.slice(1) : [mix(cs[0], '#ffffff', .45), mix(cs[0], '#000000', .35)];
   if (info.look === 'split') {
-    cs.forEach((c, i) => { const a = 2 * Math.PI / cs.length; g.fillStyle = c; g.beginPath(); g.moveTo(R, R);
-      g.arc(R, R, R, i * a + (cs.length > 2 ? -.9 : 0), (i + 1) * a + (cs.length > 2 ? -.9 : 0)); g.fill(); });
+    cs.forEach((c, i) => { const a = 2 * Math.PI / cs.length, z = cs.length > 2 ? -.9 : 0; g.fillStyle = c; g.beginPath(); g.moveTo(R, R);
+      g.arc(R, R, R, i * a + z, (i + 1) * a + z); g.fill(); });
   } else if (info.look === 'spot') {
     others.forEach((c, k) => { g.fillStyle = c; g.beginPath();
       const p = [rnd() * 6, rnd() * 6, rnd() * 6], r0 = R * (.76 - k * .14);
@@ -359,33 +361,70 @@ function paintDisc(cv, info, seed) {
       g.fill(); });
   } else if (info.look === 'splatter') {
     for (let i = 0; i < 520; i++) {
-      const a = rnd() * 6.283, r = R * (.35 + .65 * Math.sqrt(rnd())), w = 1.5 + rnd() ** 3 * 13;
+      const a = rnd() * 6.283, r = R * (.35 + .65 * Math.sqrt(rnd())), w = (1.5 + rnd() ** 3 * 13) * N / 900;
       g.fillStyle = others[i % others.length];
       g.beginPath(); g.ellipse(R + Math.cos(a) * r, R + Math.sin(a) * r, w * (1 + rnd() * 3), w * .7, a, 0, 7); g.fill();
     }
   } else if (info.look === 'marble') {
-    g.filter = 'blur(7px)';      // ignoré par les anciens navigateurs, sans gravité
+    const m = document.createElement('canvas'), M = 110, q = m.getContext('2d');   // petit puis agrandi : flou naturel
+    m.width = m.height = M; q.lineCap = 'round';
     for (let i = 0; i < 90; i++) {
-      let a = rnd() * 6.283, r = R * (.3 + .7 * rnd());
-      g.globalAlpha = .2 + rnd() * .35; g.strokeStyle = others[i % others.length]; g.lineWidth = 6 + rnd() * 34; g.lineCap = 'round';
-      g.beginPath();
-      for (let k = 0; k < 14; k++) { a += .05; r += (rnd() - .5) * 34; g.lineTo(R + Math.cos(a) * r, R + Math.sin(a) * r); }
-      g.stroke();
+      let a = rnd() * 6.283, r = M / 2 * (.3 + .7 * rnd());
+      q.globalAlpha = .25 + rnd() * .4; q.strokeStyle = others[i % others.length]; q.lineWidth = 1 + rnd() * 4;
+      q.beginPath();
+      for (let k = 0; k < 14; k++) { a += .05; r += (rnd() - .5) * 4; q.lineTo(M / 2 + Math.cos(a) * r, M / 2 + Math.sin(a) * r); }
+      q.stroke();
     }
-    g.filter = 'none';
+    g.imageSmoothingQuality = 'high'; g.drawImage(m, 0, 0, N, N);
   }
-  g.globalAlpha = 1;
-  // grain, sillons, séparations entre les morceaux, reflets et bord
-  for (let i = 0; i < 5000; i++) {
-    g.fillStyle = i % 2 ? '#ffffff14' : '#00000014';
-    g.fillRect(rnd() * N, rnd() * N, 2, 2);
+
+  // ----- profil du disque, du centre vers le bord -----
+  const L = Math.ceil(R) + 2, groove = new Float32Array(L), gap = new Float32Array(L), sway = new Float32Array(L);
+  const noise = step => { const v = Array.from({ length: Math.ceil(L / step) + 2 }, rnd);
+    return r => { const x = r / step, i = Math.floor(x), f = x - i; return (v[i] + (v[i + 1] - v[i]) * f * f * (3 - 2 * f)) * 2 - 1; }; };
+  const u = N / 900, fine = noise(1.3), mid = noise(3.5 * u), wide = noise(15 * u), slow = noise(30 * u);
+  const IN = .37, OUT = .955, total = parts.reduce((a, b) => a + b, 0) || 1, cuts = [OUT];
+  let at = OUT;
+  for (const p of parts) cuts.push(at -= (OUT - IN) * p / total);
+  for (let r = 0; r < L; r++) {
+    const k = r / R;
+    groove[r] = .7 * fine(r) + .3 * mid(r) + .13 * wide(r);
+    sway[r] = slow(r) * .05 + mid(r) * .022;
+    // bandes lisses : entre les morceaux, et plage d'entrée au bord
+    for (const c of cuts) gap[r] = Math.max(gap[r], Math.exp(-(((k - c) / .0048) ** 2)));
+    if (k > OUT) gap[r] = Math.max(gap[r], .8);
+    if (k < IN) gap[r] = 1;
   }
-  const dark = parseInt(cs[0].slice(1, 3), 16) < 50 && !bare && cs.length < 2;
-  for (let r = R * .4; r < R * .955; r += 3.2) ring(r, 1, dark ? '#ffffff09' : '#0000000d');
-  for (const k of [.52, .63, .72, .81, .89]) ring(R * (k + rnd() * .03), 2, dark ? '#00000080' : '#00000030');
-  shine([[0, '#ffffff00'], [.07, dark ? '#ffffff30' : '#ffffff26'], [.15, '#ffffff00'], [.27, '#00000018'], [.42, '#ffffff00'],
-         [.5, '#ffffff00'], [.57, '#ffffff22'], [.65, '#ffffff00'], [.8, '#00000018'], [1, '#ffffff00']], -1.05);
-  ring(R * .965, 2, '#00000038'); ring(R - 5, 8, dark ? '#ffffff1c' : '#ffffff24'); ring(R - 1.5, 2, dark ? '#ffffff38' : '#00000030');
+
+  // ----- matière et lumière, point par point -----
+  const lum = [1, 3, 5].reduce((a, i, n) => a + parseInt(cs[0].slice(i, i + 2), 16) * [.3, .59, .11][n], 0) / 255;
+  const dark = lum < .16 && !bare, pale = lum > .72, depth = dark ? .3 : pale ? .11 : .15;
+  const power = dark ? .5 : pale ? .5 : info.clear || bare ? .5 : .4;
+  const img = g.getImageData(0, 0, N, N), px = img.data, out = h.createImageData(N, N), lx = out.data;
+  const lobe = (d, w) => { d = Math.abs(d) % Math.PI; if (d > Math.PI / 2) d = Math.PI - d; return Math.exp(-((d / w) ** 2)); };
+  const spin = rnd() * 6;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x + .5 - R, dy = y + .5 - R, rr = Math.sqrt(dx * dx + dy * dy);
+    if (rr > R || rr < R * .3) continue;
+    const i = (y * N + x) * 4, r = rr | 0, f = rr - r, k = rr / R, a = Math.atan2(dy, dx);
+    const gr = groove[r] + (groove[r + 1] - groove[r]) * f, gp = gap[r] + (gap[r + 1] - gap[r]) * f;
+    const grain = Math.random() - .5;
+    // matière : sillons plus ou moins sombres, bord arrondi, infimes irrégularités qui trahissent la rotation
+    let m = 1 + gr * depth * (1 - gp) - gp * (k > OUT ? (dark ? .2 : .07) : dark ? .5 : .27) + .05 * Math.cos(2 * a + spin) + .03 * Math.cos(5 * a - spin) + grain * (dark ? .1 : .045);
+    if (info.clear || bare) m *= .86 + .3 * Math.max(0, (k - .45) / .55) + .1 * Math.sin(a + 1);   // la lumière traverse la matière
+    if (k > .982) m *= 1 - (k - .982) * 16;
+    px[i] *= m; px[i + 1] *= m; px[i + 2] *= m;
+    if ((info.clear || bare) && k > .95) px[i + 3] = Math.min(255, px[i + 3] * (1 + (k - .95) * 9));
+    // lumière : faisceaux étroits et larges, hachés par les sillons
+    const t = a + sway[r];
+    const beam = .5 * lobe(t + .62, .3) + .62 * lobe(t + .58, .085) + .2 * lobe(t + .34, .05) + .26 * lobe(t - .5, .16) + .14 * lobe(t - .72, .05);
+    let v = beam * (gp > .02 ? (1 - gp) * (.62 + .55 * gr) + gp * .16 : .62 + .55 * gr) + .012;
+    if (k > .974) v += (.12 + beam * .75) * Math.exp(-(((k - .987) / .005) ** 2));      // arête du bord
+    lx[i] = lx[i + 1] = lx[i + 2] = 255;
+    lx[i + 3] = Math.max(0, Math.min(1, v * power * 1.25)) * 255 * Math.min(1, R - rr);
+  }
+  g.putImageData(img, 0, 0);
+  h.putImageData(out, 0, 0);
 }
 
 // ---------- Titres, groupés par vinyle ----------
@@ -437,7 +476,14 @@ function showTracks(d) {
 }
 
 // ---------- Fiche ----------
-const card = $('card'), sleeve = $('sleeve'), disc = $('disc'), wax = $('wax');
+function drawDisc(d, info) {
+  // morceaux de la première face, d'après la liste des titres
+  const list = (tracks[d.id]?.list || []).filter(t => !t.h && /^A/i.test(t.p));
+  const parts = list.map(t => { const [m, s] = t.d.split(':').map(Number); return m * 60 + s || 200; });
+  const N = clamp(Math.round(disc.clientWidth * (devicePixelRatio || 1)), 500, 1100);
+  paintDisc(wax, light, info, d.title, parts.length ? parts : [4, 5, 4, 3, 5], N);
+}
+const card = $('card'), sleeve = $('sleeve'), disc = $('disc'), wax = $('wax'), light = $('light');
 const EASE = 'cubic-bezier(.22,.8,.2,1)';
 let closing = false, openedAt = 0;
 
@@ -467,8 +513,8 @@ function openCard(i) {
   }
   const info = readDisc(d);
   disc.hidden = !info;
-  if (info) paintDisc(wax, info, d.title);
   card.hidden = false;
+  if (info) drawDisc(d, info);
   openedAt = performance.now();
   card.scrollTop = 0;
   for (const el of [flow, bar]) el.inert = true;
