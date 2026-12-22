@@ -70,7 +70,7 @@ jobs:
           const user = encodeURIComponent(username);
           const discs = [];
           for (let page = 1, pages = 1; page <= pages; page++) {
-            const data = await get(`/users/${user}/collection/folders/0/releases?per_page=100&page=${page}`);
+            const data = await get(`/users/${user}/collection/folders/0/releases?per_page=100&page=${page}&t=${Date.now()}`);   // t : évite une copie périmée
             pages = data.pagination.pages;
             for (const { basic_information: b } of data.releases) {
               discs.push({ id: b.id, title: b.title, artist: artists(b.artists), year: b.year || 0,
