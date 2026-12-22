@@ -9,13 +9,15 @@ jobs:
       - env: { DISCOGS_TOKEN: "${{ secrets.DISCOGS_TOKEN }}" }
         run: |
           cat > "$RUNNER_TEMP/v.py" <<'EOF'
-          import requests,os,time,base64
+          import requests,os,time,base64,json
           H={'Authorization':'Discogs token='+os.environ['DISCOGS_TOKEN'],'User-Agent':'MaCollectionCoverFlow/1.0'}
-          W={36618445:[5]}
-          for r,ks in W.items():
-              im=requests.get(f'https://api.discogs.com/releases/{r}',headers=H).json()['images'];time.sleep(1.1)
-              for k in ks:
-                  u=im[k]['uri'];z=base64.b64encode(requests.get(u,headers={'User-Agent':H['User-Agent']}).content).decode();print(f'@@U {r}_{k} {u}')
-                  for j in range(0,len(z),8000):print(f'@@P {r}_{k} '+z[j:j+8000])
+          g=lambda p:requests.get('https://api.discogs.com'+p,headers=H).json()
+          u=g('/oauth/identity')['username']
+          for b in g(f'/users/{u}/collection/folders/0/releases?per_page=100&sort=added&sort_order=desc&t={time.time()}')['releases'][:2]:
+              r=g('/releases/%d'%b['id']);im=r.get('images',[])
+              print('@@I'+json.dumps(dict(id=b['id'],added=b['date_added'],a=r['artists_sort'],t=r['title'],y=r.get('year'),f=r['formats'],l=[[x['name'],x['catno']] for x in r.get('labels',[])],tr=[x['position']+' '+x['title'] for x in r['tracklist']])),flush=True)
+              for k,i in enumerate(im):
+                  z=base64.b64encode(requests.get(i['uri'],headers={'User-Agent':H['User-Agent']}).content).decode();n=f"{b['id']}_{k}";print(f"@@U {n} {i['uri']}")
+                  for j in range(0,len(z),8000):print(f'@@P {n} '+z[j:j+8000])
           EOF
           python "$RUNNER_TEMP/v.py"
