@@ -18,26 +18,26 @@
          -webkit-user-select: none; user-select: none; }
 
   /* --s : taille d'une pochette, calculée en JavaScript */
-  #flow { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab; outline: none; }
+  #flow { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab;
+          perspective: calc(var(--s) * 2.4); perspective-origin: 50% var(--cy); outline: none; }
   #flow.drag { cursor: grabbing; }
 
   .cover { position: absolute; left: 50%; top: calc(var(--cy) - var(--s) / 2);
            width: var(--s); height: var(--s); margin-left: calc(var(--s) / -2);
            transform-style: preserve-3d; will-change: transform; }
-  .face, .mirror, .spine { position: absolute; overflow: hidden; background: #1b1b1d; }
-  .face, .mirror { left: 0; width: 100%; height: 100%; }
-  .face { top: 0; transform: translateZ(calc(var(--t) / 2)); }
-  .cover .mirror, .cover .low { background: #000; }
-  .mirror { top: 100%; transform: translateZ(calc(var(--t) / 2)) scaleY(-1); }
-  /* la tranche : bord gauche de la pochette, un peu assombri */
-  .spine { top: 0; left: calc(var(--t) / -2); width: var(--t); height: 100%; transform: rotateY(-90deg); }
-  .spine.low { top: 100%; transform: rotateY(-90deg) scaleY(-1); }
-  .cover .spine img, .cover .spine .blank { width: var(--s); right: auto; }
-  .spine::after { content: ""; position: absolute; inset: 0;
-                  background: linear-gradient(to right, rgba(0,0,0,.5), rgba(255,255,255,.22) 60%, rgba(0,0,0,.2)); }
+  .face, .mirror { position: absolute; left: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1d; }
+  .face { top: 0; }
+  .mirror { top: 100%; transform: scaleY(-1); }
   /* le reflet s'éteint vers le bas (dégradé inversé car l'élément est retourné) */
-  .mirror::after, .spine.low::after { content: ""; position: absolute; inset: -1px;
+  .mirror::after { content: ""; position: absolute; inset: -1px;
                    background: linear-gradient(to top, rgba(0,0,0,.62), #000 55%); }
+  /* la tranche : à gauche ou à droite selon le côté où se trouve la pochette */
+  .spine { position: absolute; top: 0; left: calc(var(--t) / -2); width: var(--t); height: 200%;
+           transform: translateZ(calc(var(--t) / -2)) rotateY(-90deg); overflow: hidden;
+           background: linear-gradient(#8d8d90 50%, #242425 50%, #000 75%); }
+  .right .spine { left: calc(100% - var(--t) / 2); transform: translateZ(calc(var(--t) / -2)) rotateY(90deg); }
+  .spine img { bottom: auto; right: auto; width: var(--s) !important; height: 50% !important; opacity: .75; }
+  .right .spine img { left: auto; right: 0; }
   .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
                pointer-events: none; -webkit-user-drag: none; }
   .blank { position: absolute; inset: 0; padding: 9%; display: flex; flex-direction: column;
@@ -67,18 +67,18 @@
 </style>
 </head>
 <body>
-<div id="flow" tabindex="0" role="group" aria-label="Collection de disques, flèches gauche et droite pour parcourir, Entrée pour mettre de face"></div>
+<div id="flow" tabindex="0" role="group" aria-label="Collection de disques, flèches gauche et droite pour parcourir"></div>
 <div id="info" aria-live="polite"><p id="title"></p><p id="artist"></p></div>
 <input id="bar" type="range" min="0" value="0" step="1" aria-label="Position dans la collection">
 <p id="note"></p>
 
 <script>
 // ---------- Réglages faciles à modifier ----------
-const ANGLE  = 70;    // inclinaison des pochettes de profil, en degrés
-const STEP   = 0.24;  // distance entre deux pochettes de profil
-const GAP    = 0.48;  // place laissée de chaque côté de la pochette de face
-const THICK  = 0.035; // épaisseur des pochettes
-const DEPTH  = 0.60;  // recul des pochettes de profil
+const ANGLE  = 68;    // inclinaison des pochettes sur les côtés, en degrés
+const GAP    = 0.68;  // distance entre la pochette centrale et ses voisines
+const STEP   = 0.24;  // distance entre deux pochettes sur les côtés
+const DEPTH  = 0.55;  // recul des pochettes sur les côtés
+const THICK  = 0.012; // épaisseur des pochettes
 // -------------------------------------------------
 
 const $ = id => document.getElementById(id);
@@ -86,9 +86,7 @@ const flow = $('flow'), bar = $('bar');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const live = new Map();          // pochettes actuellement affichées
 let discs = [], size = 300, reach = 8;
-let pos = 0, target = 0, shown = -1, raf = 0, last = 0;
-let chosen = -1;                 // pochette de face (-1 : aucune)
-const turn = new Map();          // rotation en cours : 0 de profil, 1 de face
+let pos = 0, target = 0, speed = 0, spring = 0.011, shown = -1, raf = 0, last = 0;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const limit = v => clamp(v, 0, Math.max(0, discs.length - 1));
@@ -109,16 +107,15 @@ function makeCover(i) {
   const d = discs[i], el = document.createElement('div');
   el.className = 'cover';
   el.dataset.i = i;
-  for (const cls of ['face', 'mirror', 'spine', 'spine low']) {
+  for (const cls of ['face', 'mirror', 'spine']) {
     const side = document.createElement('div');
     side.className = cls;
-    const back = blank(d);       // visible si l'image manque ou charge encore
-    if (cls.startsWith('spine')) back.textContent = '';
-    side.append(back);
+    if (cls !== 'spine') side.append(blank(d));   // visible si l'image manque ou charge encore
     if (d.cover) {
       const img = new Image();
       img.alt = '';
       img.draggable = false;
+      img.decoding = 'async';
       img.onerror = () => img.remove();
       img.src = d.cover;
       side.append(img);
@@ -132,16 +129,21 @@ function makeCover(i) {
 function draw() {
   const from = Math.max(0, Math.floor(pos) - reach);
   const to = Math.min(discs.length - 1, Math.ceil(pos) + reach);
-  for (const [i, el] of live) if (i < from || i > to) { el.remove(); live.delete(i); }
+  // les pochettes proches restent prêtes, cachées, pour ne rien recharger pendant le défilement
+  for (const [i, el] of live) {
+    if (i < from - 20 || i > to + 20) { el.remove(); live.delete(i); }
+    else el.style.visibility = i < from || i > to ? 'hidden' : '';
+  }
   for (let i = from; i <= to; i++) {
     let el = live.get(i);
     if (!el) live.set(i, el = makeCover(i));
-    const f = turn.get(i) || 0;
-    let x = (i - pos) * STEP;
-    for (const [j, v] of turn) x += Math.sign(i - j) * v * GAP;   // les voisines s'écartent
-    el.style.transform = `translateX(${x * size}px) perspective(${size * 3}px) ` +
-      `translateZ(${-(1 - f) * DEPTH * size}px) rotateY(${(1 - f) * ANGLE}deg)`;
-    el.style.zIndex = i - from + (f > 0.15 ? 1000 + Math.round(f * 100) : 0);
+    const d = i - pos, n = clamp(d, -1, 1);
+    const c = n * (1.5 - 0.5 * n * n);            // rotation adoucie, sans à-coup
+    const x = (c * (GAP - STEP) + d * STEP) * size;
+    el.style.transform =
+      `translate3d(${x}px,0,${-Math.abs(c) * DEPTH * size}px) rotateY(${-c * ANGLE}deg)`;
+    el.classList.toggle('right', d > 0);
+    el.style.zIndex = 1000 - Math.round(Math.abs(d) * 10);
   }
   const now = Math.round(limit(pos));
   if (now !== shown && discs[now]) {
@@ -153,32 +155,25 @@ function draw() {
   }
 }
 
+// Ressort amorti : la vitesse du doigt est conservée au lâcher, puis ralentit en douceur
 function tick(t) {
-  const dt = Math.min(50, t - last);
+  const dt = clamp(t - last, 0, 50);
   last = t;
-  const k = calm ? 1 : 1 - Math.exp(-dt / 110);
-  let busy = false;
-  pos += (target - pos) * k;
-  if (Math.abs(target - pos) < 0.001) pos = target; else busy = true;
-  if (chosen >= 0 && !turn.has(chosen)) turn.set(chosen, 0);
-  for (const [i, v] of turn) {
-    const end = i === chosen ? 1 : 0, n = v + (end - v) * k;
-    if (Math.abs(end - n) > 0.002) { turn.set(i, n); busy = true; }
-    else if (end) turn.set(i, 1);
-    else turn.delete(i);
-  }
+  const gap = pos - target, k = speed + spring * gap, e = Math.exp(-spring * dt);
+  pos = target + (gap + k * dt) * e;
+  speed = (speed - k * spring * dt) * e;
+  const done = Math.abs(pos - target) < 0.0008 && Math.abs(speed) < 0.00002;
+  if (done) { pos = target; speed = 0; }
   draw();
-  raf = busy ? requestAnimationFrame(tick) : 0;
+  raf = done ? 0 : requestAnimationFrame(tick);
 }
-function run() {
+function go(v, force = 0.011) {
+  target = limit(v);
+  spring = force;
+  if (calm) { pos = target; speed = 0; draw(); return; }
   if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
 }
-// Va à une position ; « face » est la pochette à montrer de face (-1 : aucune)
-function go(v, face = -1) {
-  target = limit(v);
-  chosen = face;
-  run();
-}
+function halt() { cancelAnimationFrame(raf); raf = 0; speed = 0; }
 
 function layout() {
   const w = innerWidth, h = innerHeight;
@@ -186,8 +181,9 @@ function layout() {
   const root = document.documentElement.style;
   root.setProperty('--s', size + 'px');
   root.setProperty('--cy', Math.round(h * (h > w ? 0.42 : 0.40)) + 'px');
-  root.setProperty('--t', Math.max(5, Math.round(size * THICK)) + 'px');
-  reach = Math.min(40, Math.ceil(w / 2 / size / STEP) + 2);
+  root.setProperty('--t', Math.max(2, Math.round(size * THICK)) + 'px');
+  // les pochettes reculées paraissent plus petites : on en prévoit assez pour remplir la largeur
+  reach = clamp(Math.ceil((w / 2 / size * 1.5 - GAP) / STEP) + 3, 5, 24);
   draw();
 }
 
@@ -195,7 +191,7 @@ function layout() {
 let drag = null;
 flow.addEventListener('pointerdown', e => {
   if (drag || e.button) return;
-  target = pos;                    // arrête l'élan en cours
+  halt();
   drag = { id: e.pointerId, x0: e.clientX, x: e.clientX, t: e.timeStamp, v: 0, moved: false };
   flow.setPointerCapture(e.pointerId);
   flow.classList.add('drag');
@@ -203,14 +199,13 @@ flow.addEventListener('pointerdown', e => {
 flow.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
   if (!drag.moved && Math.abs(e.clientX - drag.x0) < 6) return;
-  const by = -(e.clientX - drag.x) / (size * STEP);
+  const by = -(e.clientX - drag.x) / (size * 0.32);
   const dt = Math.max(1, e.timeStamp - drag.t);
   drag.moved = true;
   drag.v = drag.v * 0.6 + (by / dt) * 0.4;
   drag.x = e.clientX; drag.t = e.timeStamp;
-  pos = target = clamp(pos + by, -0.4, discs.length - 0.6);
-  chosen = -1;                     // on parcourt : tout le monde de profil
-  run();
+  pos = clamp(pos + by, -0.4, discs.length - 0.6);
+  draw();
 });
 function drop(e) {
   if (!drag || e.pointerId !== drag.id) return;
@@ -219,13 +214,12 @@ function drop(e) {
   flow.classList.remove('drag');
   if (d.moved) {
     const v = e.timeStamp - d.t > 80 ? 0 : d.v;   // élan au lâcher
-    go(Math.round(pos + v * 260));
+    speed = v;
+    go(Math.round(pos + v * 285), 0.007);
   } else if (e.type === 'pointerup') {
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cover');
-    const i = hit ? +hit.dataset.i : -1;
-    // toucher une pochette la met de face, la retoucher la remet de profil
-    if (i >= 0 && i !== chosen) go(i, i); else go(Math.round(pos));
-  } else go(Math.round(pos), chosen);
+    go(hit ? +hit.dataset.i : Math.round(pos));
+  } else go(Math.round(pos));
 }
 flow.addEventListener('pointerup', drop);
 flow.addEventListener('pointercancel', drop);
@@ -247,13 +241,7 @@ addEventListener('keydown', e => {
   const t = Math.round(target);
   const to = { ArrowLeft: t - 1, ArrowRight: t + 1, PageUp: t - 10, PageDown: t + 10,
                Home: 0, End: discs.length - 1 }[e.key];
-  if (to !== undefined) {
-    e.preventDefault();
-    go(to, chosen >= 0 ? limit(to) : -1);      // si une pochette est de face, la suivante prend sa place
-  } else if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    go(t, chosen === t ? -1 : t);
-  } else if (e.key === 'Escape') go(t);
+  if (to !== undefined) { e.preventDefault(); go(to); }
 });
 bar.addEventListener('input', () => go(+bar.value));
 addEventListener('resize', layout);
@@ -276,9 +264,8 @@ function demo() {
   }
   bar.max = Math.max(0, discs.length - 1);
   bar.hidden = discs.length < 2;
+  pos = target = Math.min(discs.length ? discs.length - 1 : 0, 8);
   layout();
-  pos = target = limit(Math.min(Math.floor(discs.length / 2), reach - 2));
-  draw();
 })();
 </script>
 </body>
