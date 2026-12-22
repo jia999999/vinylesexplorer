@@ -64,7 +64,9 @@
   #bar::-webkit-slider-thumb { -webkit-appearance: none; width: 44px; height: 14px; margin-top: -4px;
          border-radius: 7px; background: #a9a9ae; }
   #bar::-moz-range-thumb { width: 44px; height: 14px; border: 0; border-radius: 7px; background: #a9a9ae; }
-  #flow:focus-visible, #bar:focus-visible { outline: 2px solid #6ea8ff; outline-offset: -2px; }
+  /* contour bleu : seulement quand on se déplace avec la touche Tab, jamais au doigt */
+  #flow, #bar, #close { outline: none; -webkit-tap-highlight-color: transparent; }
+  .tab #flow:focus-visible, .tab #bar:focus-visible { outline: 2px solid #6ea8ff; outline-offset: -2px; }
 
   #note { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 0; right: 0; z-index: 3;
           padding: 0 16px; text-align: center; font-size: 13px; color: #b4b4b8; pointer-events: none; }
@@ -112,7 +114,7 @@
   #close::before, #close::after { content: ""; position: absolute; left: 13px; top: 20px; width: 16px; height: 2px;
            border-radius: 1px; background: #fff; transform: rotate(45deg); }
   #close::after { transform: rotate(-45deg); }
-  #close:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 2px; }
+  .tab #close:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 2px; }
   /* ---------- Disques sortis de la pochette ---------- */
   #art { cursor: zoom-in; }
   /* une seule ligne : la pochette à gauche, puis les disques ; on fait défiler si ça dépasse */
@@ -912,6 +914,10 @@ function drop(e) {
 }
 flow.addEventListener('pointerup', drop);
 flow.addEventListener('pointercancel', drop);
+
+// ---------- Repère de la navigation au clavier ----------
+addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.classList.add('tab'); }, true);
+addEventListener('pointerdown', () => document.documentElement.classList.remove('tab'), true);
 
 // ---------- Molette, pavé tactile, clavier, curseur ----------
 let wheel = 0, wheelTimer = 0;
