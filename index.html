@@ -73,6 +73,11 @@
   #card[hidden] { display: none; }
   #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
   #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; }
+  #wax { display: block; width: 100%; height: 100%; will-change: transform; }
+  /* reflet de la lumière : il reste en place pendant que le disque tourne */
+  #disc::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
+           background: conic-gradient(from 20deg, transparent, rgba(255,255,255,.16) 8%, transparent 17%,
+                       transparent 50%, rgba(255,255,255,.12) 58%, transparent 67%); }
   #sleeve { position: absolute; left: 0; top: 0; width: var(--d); height: var(--d); overflow: hidden;
             background: #1b1b1d; transform-origin: 0 0; box-shadow: 0 0 14px rgba(0,0,0,.45); --s: var(--d); }
   #sleeve img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -105,7 +110,7 @@
 <p id="note"></p>
 
 <div id="card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="name" hidden>
-  <div id="art"><canvas id="disc" aria-hidden="true"></canvas><div id="sleeve"></div></div>
+  <div id="art"><div id="disc" aria-hidden="true"><canvas id="wax"></canvas></div><div id="sleeve"></div></div>
   <div id="text"><h1 id="name"></h1><h2 id="by"></h2><ul id="tags"></ul></div>
   <button id="close" type="button" aria-label="Fermer"></button>
 </div>
@@ -348,7 +353,7 @@ function paintDisc(cv, info, seed) {
 }
 
 // ---------- Fiche ----------
-const card = $('card'), sleeve = $('sleeve'), disc = $('disc');
+const card = $('card'), sleeve = $('sleeve'), disc = $('disc'), wax = $('wax');
 const EASE = 'cubic-bezier(.22,.8,.2,1)';
 let closing = false, openedAt = 0;
 
@@ -380,7 +385,7 @@ function openCard(i) {
   }
   const info = readDisc(d);
   disc.hidden = !info;
-  if (info) paintDisc(disc, info, d.title);
+  if (info) paintDisc(wax, info, d.title);
   card.hidden = false;
   openedAt = performance.now();
   card.scrollTop = 0;
@@ -392,9 +397,13 @@ function openCard(i) {
   sleeve.animate([{ transform: start }, { transform: 'none' }], { duration: 480, easing: EASE });
   for (const el of [$('text'), $('close')])
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 220, fill: 'backwards' });
+  // vitesse réelle : 45 tours par minute si Discogs l'indique, sinon 33 ⅓
+  const fast = (d.formats || []).some(f => (f.desc || []).includes('45 RPM'));
+  wax.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }],
+    { duration: fast ? 60000 / 45 : 1800, iterations: Infinity });
   // le disque reste caché pendant le trajet, puis glisse hors de la pochette
   disc.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], { duration: 470 });
-  disc.animate([{ transform: 'translateX(-25.7%) rotate(-50deg)' }, { transform: 'none' }],
+  disc.animate([{ transform: 'translateX(-25.7%)' }, { transform: 'none' }],
     { duration: 750, delay: 470, easing: EASE, fill: 'backwards' });
 }
 async function closeCard() {
@@ -404,7 +413,7 @@ async function closeCard() {
     const o = { duration: 200, easing: 'ease-in', fill: 'forwards' };
     $('text').animate([{ opacity: 1 }, { opacity: 0 }], o);
     $('close').animate([{ opacity: 1 }, { opacity: 0 }], o);
-    await disc.animate([{ transform: 'none' }, { transform: 'translateX(-25.7%) rotate(-30deg)' }], o).finished.catch(() => {});
+    await disc.animate([{ transform: 'none' }, { transform: 'translateX(-25.7%)' }], o).finished.catch(() => {});
     disc.style.visibility = 'hidden';
     const end = fromFlow(), p = { duration: 340, easing: EASE, fill: 'forwards' };
     card.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], p);
