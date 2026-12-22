@@ -102,6 +102,7 @@ jobs:
           const chosen = JSON.parse(await readFile('labels.json', 'utf8'));
           const fileOf = u => { const p = u.split('/'), i = p.findIndex(x => x.startsWith('czM6'));
             return i < 0 ? '' : Buffer.from(p.slice(i).join('').replace(/\.\w+$/, ''), 'base64url').toString().split('/').pop(); };
+          const elsewhere = {};
           const tracks = {}, today = Math.floor(Date.now() / 864e5);
           for (const { id, title } of discs) {
             if (tracks[id]) continue;
@@ -114,8 +115,10 @@ jobs:
                 t.type_ === 'index' && !t.position && t.sub_tracks?.length
                   ? [{ ...line(t), h: 1 }, ...t.sub_tracks.map(line)] : [line(t)]);
               const labels = {};
-              for (const [n, { f, ...circle }] of Object.entries(chosen[id] || {})) {
-                const u = (r.images || []).map(i => i.uri).find(u => fileOf(u || '') === f);
+              for (const [n, { f, from, ...circle }] of Object.entries(chosen[id] || {})) {
+                // « from » : la photo vient d'un autre pressage du même album
+                if (from && !elsewhere[from]) { await wait(1100); elsewhere[from] = (await get(`/releases/${from}`)).images; }
+                const u = ((from ? elsewhere[from] : r.images) || []).map(i => i.uri).find(u => fileOf(u || '') === f);
                 if (u) labels[n] = { u, ...circle };
               }
               const by = [r.labels?.[0]?.name, r.labels?.[0]?.catno].map(x => !x || x === 'none' ? '' : x.replace(/ \(\d+\)$/, ''));
