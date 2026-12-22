@@ -110,14 +110,22 @@
   #close:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 2px; }
   /* ---------- Disques sortis de la pochette ---------- */
   #art { cursor: zoom-in; }
-  #discs { position: fixed; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center;
-           gap: 0 20px; cursor: zoom-out; }
+  /* une seule ligne : la pochette à gauche, puis les disques ; on fait défiler si ça dépasse */
+  #discs { position: fixed; inset: 0; display: flex; align-items: center; gap: 22px; padding: 0 var(--pad);
+           overflow: auto hidden; overscroll-behavior: contain; scrollbar-width: none; cursor: zoom-out; }
+  #discs::-webkit-scrollbar { display: none; }
   #discs[hidden] { display: none; }
-  .vinyl { flex: none; width: var(--v); }
+  .jacket { position: relative; z-index: 20; flex: none; width: var(--j); height: var(--j); margin-left: auto; overflow: hidden;
+            background: #1b1b1d; box-shadow: 3px 0 16px rgba(0,0,0,.6); --s: var(--j); }
+  .jacket img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .vinyl { position: relative; flex: none; width: var(--v); }
+  .vinyl:last-child { margin-right: auto; }
+  /* garde une marge à droite quand la ligne défile */
+  #discs.long .vinyl:last-child { border-right: var(--pad) solid transparent; box-sizing: content-box; }
   .plate { position: relative; width: var(--v); height: var(--v); }
   .turn { position: absolute; inset: 0; transform-origin: 50.3% 50%; will-change: transform; }
   .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .vinyl p { height: 34px; padding-top: 8px; text-align: center; font-size: 14px; color: #98989f; }
+  .vinyl p { position: absolute; top: 100%; left: 0; width: var(--v); padding-top: 10px; text-align: center; white-space: nowrap; font-size: 14px; color: #98989f; }
   .hub { position: absolute; border-radius: 50%; overflow: hidden; background: #1b1b1d; color: #fff; }
   .hub img { position: absolute; max-width: none; }
   .hub.drawn img { inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -664,18 +672,18 @@ function addHub(turn, d, x, size) {
 const spinFor = x => ({ duration: x.fast ? 1850 : 2500, iterations: Infinity });
 const TURN = [{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }];
 
-function sizeDiscs() {           // la plus grande taille qui fait tenir tous les disques à l'écran
-  const n = stage.children.length, wide = innerWidth > innerHeight, cap = n > 1 ? 34 : 0;
-  const W = innerWidth - (wide ? 150 : 36), H = innerHeight - (wide ? 36 : 150);
-  let best = 0, cols = 1;
-  for (let c = 1; c <= n; c++) {
-    const v = Math.min((W - 20 * (c - 1)) / c, H / Math.ceil(n / c) - cap);
-    if (v > best) { best = v; cols = c; }
-  }
-  best = Math.floor(best);
-  stage.style.setProperty('--v', best + 'px');
-  stage.style.padding = `0 ${Math.floor((innerWidth - cols * best - 20 * (cols - 1)) / 2) - 2}px`;
-  return best;
+function sizeDiscs() {           // pochette et disques à la même échelle, sur une ligne
+  const n = stage.querySelectorAll('.vinyl').length, wide = innerWidth > innerHeight, K = .945, gap = 22;
+  const pad = wide ? 40 : 16, tall = Math.min(innerHeight - (wide ? 110 : 220), 760);
+  const fit = (innerWidth - 2 * pad - n * gap) / (n + 1 / K);
+  const least = wide ? Math.min(innerHeight * .5, 240) : innerWidth * .44;
+  const long = n > 1 && fit < least;      // trop petit pour tout montrer : la ligne défile
+  const v = Math.floor(Math.min(long ? least * 1.15 : fit, tall * K));
+  stage.classList.toggle('long', long);
+  stage.style.setProperty('--v', v + 'px');
+  stage.style.setProperty('--j', Math.round(v / K) + 'px');
+  stage.style.setProperty('--pad', pad + 'px');
+  return v;
 }
 const flyFrom = (el, a) => {
   const b = el.getBoundingClientRect();
@@ -690,25 +698,27 @@ async function openDiscs() {
   if (!list.length) return;
   moving = true;
   const same = JSON.stringify(readDisc(d));
-  lead = Math.max(0, list.findIndex(x => JSON.stringify(x.info) === same));
-  const now = wax.getAnimations()[0]?.currentTime || 0;
-  // le disque de la fiche reçoit son étiquette et finit de sortir de la pochette
-  const small = document.createElement('div');
-  small.className = 'turn'; small.id = 'mini';
-  addHub(small, d, list[lead], disc.clientWidth);
-  wax.after(small);
-  let out = null;
-  if (!calm) {
-    small.animate(TURN, spinFor(list[lead])).currentTime = now;
-    disc.getAnimations().forEach(a => a.finish());
-    out = disc.animate([{ transform: 'none' }, { transform: 'translateX(78%)' }], { duration: 420, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).finished;
-    await pause(30);
-  }
-  stage.replaceChildren(...list.map(() => { const e = document.createElement('div'); e.className = 'vinyl'; return e; }));
+  lead = Math.max(0, list.findIndex(x => JSON.stringify(x.info) === same));   // celui qui dépasse déjà de la pochette
+  disc.getAnimations().forEach(a => a.finish());
+  sleeve.getAnimations().forEach(a => a.finish());
+  const jacket = document.createElement('div');
+  jacket.className = 'jacket';
+  jacket.append(...[...sleeve.childNodes].map(e => e.cloneNode(true)));
+  stage.replaceChildren(jacket, ...list.map((x, i) => {
+    const e = document.createElement('div');
+    e.className = 'vinyl';
+    e.style.zIndex = i === lead ? 15 : 14 - i;
+    e.style.visibility = 'hidden';
+    return e;
+  }));
   stage.style.visibility = 'hidden';
+  stage.style.backgroundColor = '#0f0f0f';
   stage.hidden = false;
+  stage.scrollLeft = 0;
   const size = sizeDiscs(), N = clamp(Math.round(size * (devicePixelRatio || 1)), 400, 1100);
-  for (const [i, x] of list.entries()) {
+  const from = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), moves = [];
+  for (const i of [lead, ...list.keys()].filter((v, k, all) => all.indexOf(v) === k)) {
+    const x = list[i], el = stage.children[i + 1];
     const plate = document.createElement('div'), turn = document.createElement('div');
     const a = document.createElement('canvas'), b = document.createElement('canvas');
     plate.className = 'plate'; turn.className = 'turn';
@@ -716,52 +726,57 @@ async function openDiscs() {
     turn.append(a);
     addHub(turn, d, x, size);
     plate.append(turn, b);
-    stage.children[i].append(plate);
+    el.append(plate);
     if (list.length > 1) {
       const p = document.createElement('p'), alone = list.filter(y => y.kind === x.kind).length < 2;
       p.textContent = (alone ? x.kind : `${x.kind} ${x.n}`) + (x.kind === 'CD' || !x.letters.length ? '' : ` · ${x.letters.length > 1 ? 'faces' : 'face'} ${x.letters.join(' et ')}`);
-      stage.children[i].append(p);
+      el.append(p);
     }
-    if (!calm) { turn.animate(TURN, spinFor(x)); await pause(0); }
+    if (i === lead) {            // la pochette glisse à gauche dès que le premier disque est prêt
+      stage.style.visibility = '';
+      disc.style.visibility = sleeve.style.visibility = 'hidden';
+      if (!calm) {
+        stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
+        moves.push(jacket.animate([{ transform: flyFrom(jacket, cover) }, { transform: 'none' }], { duration: 620, easing: EASE }).finished);
+      }
+    }
+    el.style.visibility = '';
+    if (!calm) {
+      const s = turn.animate(TURN, spinFor(x));
+      if (i === lead) s.currentTime = wax.getAnimations()[0]?.currentTime || 0;
+      // chaque disque part de derrière la pochette et roule jusqu'à sa place
+      moves.push(plate.animate([{ transform: flyFrom(plate, from) }, { transform: 'none' }],
+        { duration: 640 + 90 * i, easing: EASE, fill: 'backwards' }).finished);
+      el.children[1]?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 480, fill: 'backwards' });
+      await pause(i === lead ? 60 : 40);
+    }
   }
-  if (out) await out.catch(() => {});
-  const from = disc.getBoundingClientRect();
-  disc.style.visibility = 'hidden';
-  stage.style.visibility = '';
-  stage.style.backgroundColor = '#0f0f0f';
-  if (!calm) {
-    const t = small.getAnimations()[0]?.currentTime || 0;
-    stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
-    await Promise.all([...stage.children].map((el, i) => {
-      const plate = el.firstChild, wait = i === lead ? 0 : 120 + i * 70, p = el.children[1];
-      if (i === lead) plate.firstChild.getAnimations()[0].currentTime = t;
-      p?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 450, fill: 'backwards' });
-      if (i !== lead) plate.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: wait, fill: 'backwards' });
-      return plate.animate([{ transform: flyFrom(plate, from) }, { transform: 'none' }], { duration: 560, delay: wait, easing: EASE, fill: 'backwards' }).finished.catch(() => {});
-    }));
-  }
+  await Promise.all(moves).catch(() => {});
   moving = false;
 }
 async function closeDiscs() {
   if (moving || stage.hidden) return;
   moving = true;
   if (!calm) {
-    const to = disc.getBoundingClientRect(), o = { duration: 340, easing: 'cubic-bezier(.4,0,.3,1)', fill: 'forwards' };
+    const to = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), o = { duration: 460, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' };
+    const [jacket, ...rest] = stage.children;
     stage.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], o);
-    await Promise.all([...stage.children].map((el, i) => {
-      el.children[1]?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
-      if (i !== lead) el.firstChild.animate([{ opacity: 1 }, { opacity: 0 }], o);
-      return el.firstChild.animate([{ transform: 'none' }, { transform: flyFrom(el.firstChild, to) }], o).finished.catch(() => {});
-    }));
+    await Promise.all([jacket.animate([{ transform: 'none' }, { transform: flyFrom(jacket, cover) }], o).finished,
+      ...rest.map((el, i) => {
+        el.children[1]?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+        if (i !== lead) el.firstChild.animate([{ opacity: 1 }, { opacity: 1, offset: .75 }, { opacity: 0 }], o);
+        return el.firstChild.animate([{ transform: 'none' }, { transform: flyFrom(el.firstChild, to) }], o).finished;
+      })]).catch(() => {});
   }
-  disc.style.visibility = '';
+  disc.style.visibility = sleeve.style.visibility = '';
   stage.hidden = true;
   stage.replaceChildren();       // libère la mémoire des dessins
-  if (!calm) await disc.animate([{ transform: 'translateX(78%)' }, { transform: 'none' }], { duration: 380, easing: EASE }).finished.catch(() => {});
-  disc.getAnimations().forEach(a => a.cancel());
-  $('mini')?.remove();
   moving = false;
 }
+// à la souris, la molette fait défiler la ligne
+stage.addEventListener('wheel', e => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); stage.scrollLeft += e.deltaMode ? e.deltaY * 30 : e.deltaY; }
+}, { passive: false });
 addEventListener('resize', () => { if (!stage.hidden) sizeDiscs(); });
 
 // ---------- Doigt et souris ----------
@@ -816,6 +831,8 @@ flow.addEventListener('wheel', e => {
 addEventListener('keydown', e => {
   if (!card.hidden) {
     if (e.key === 'Escape') goBack();
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (way && !stage.hidden) stage.scrollBy({ left: way * innerWidth * .5, behavior: calm ? 'auto' : 'smooth' });
     if (e.key === 'Enter' && stage.hidden && document.activeElement !== $('close')) { e.preventDefault(); openDiscs(); }
     return;
   }
