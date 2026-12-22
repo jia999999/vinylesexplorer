@@ -64,6 +64,38 @@
 
   #note { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 0; right: 0; z-index: 3;
           padding: 0 16px; text-align: center; font-size: 13px; color: #b4b4b8; pointer-events: none; }
+
+  /* ---------- Fiche d'un disque ---------- */
+  #card { --d: min(64vw, 50vh, 460px); position: fixed; inset: 0; z-index: 10; display: flex;
+          flex-direction: column; justify-content: center; gap: calc(var(--d) * .07); cursor: pointer;
+          padding: calc(env(safe-area-inset-top) + 64px) 8vw calc(env(safe-area-inset-bottom) + 24px);
+          background: #0f0f0f; overflow: hidden auto; outline: none; }
+  #card[hidden] { display: none; }
+  #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
+  #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; }
+  #sleeve { position: absolute; left: 0; top: 0; width: var(--d); height: var(--d); overflow: hidden;
+            background: #1b1b1d; transform-origin: 0 0; box-shadow: 0 0 14px rgba(0,0,0,.45); --s: var(--d); }
+  #sleeve img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #text { min-width: 0; }
+  #text h1 { font-size: clamp(24px, calc(var(--d) * .115), 44px); line-height: 1.12; letter-spacing: -.01em;
+             overflow-wrap: anywhere; }
+  #text h2 { margin-top: 5px; font-size: clamp(18px, calc(var(--d) * .078), 30px); font-weight: 400;
+             line-height: 1.2; color: #98989f; }
+  #tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding: 0; list-style: none; }
+  #tags li { padding: 5px 13px; border: 1px solid #4a4a4d; border-radius: 99px; text-transform: uppercase;
+             font: 13px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  #close { position: fixed; top: calc(env(safe-area-inset-top) + 14px); right: calc(env(safe-area-inset-right) + 16px);
+           width: 44px; height: 44px; border: 1px solid #48484a; border-radius: 50%; background: #2c2c2e;
+           cursor: pointer; }
+  #close::before, #close::after { content: ""; position: absolute; left: 13px; top: 20px; width: 16px; height: 2px;
+           border-radius: 1px; background: #fff; transform: rotate(45deg); }
+  #close::after { transform: rotate(-45deg); }
+  #close:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 2px; }
+  @media (orientation: landscape) {
+    #card { --d: min(38vw, 74vh, 520px); flex-direction: row; align-items: center; gap: 4vw;
+            padding: 16px calc(env(safe-area-inset-right) + 72px) 16px calc(env(safe-area-inset-left) + 24px); }
+    #text { flex: 0 1 440px; max-height: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -71,6 +103,12 @@
 <div id="info" aria-live="polite"><p id="title"></p><p id="artist"></p></div>
 <input id="bar" type="range" min="0" value="0" step="1" aria-label="Position dans la collection">
 <p id="note"></p>
+
+<div id="card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="name" hidden>
+  <div id="art"><canvas id="disc" aria-hidden="true"></canvas><div id="sleeve"></div></div>
+  <div id="text"><h1 id="name"></h1><h2 id="by"></h2><ul id="tags"></ul></div>
+  <button id="close" type="button" aria-label="Fermer"></button>
+</div>
 
 <script>
 // ---------- Réglages faciles à modifier ----------
@@ -87,6 +125,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const live = new Map();          // pochettes actuellement affichées
 let discs = [], size = 300, reach = 8;
 let pos = 0, target = 0, speed = 0, spring = 0.011, shown = -1, raf = 0, last = 0;
+let opening = -1;                // disque dont la fiche s'ouvrira une fois centré
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const limit = v => clamp(v, 0, Math.max(0, discs.length - 1));
@@ -162,18 +201,24 @@ function tick(t) {
   const gap = pos - target, k = speed + spring * gap, e = Math.exp(-spring * dt);
   pos = target + (gap + k * dt) * e;
   speed = (speed - k * spring * dt) * e;
-  const done = Math.abs(pos - target) < 0.0008 && Math.abs(speed) < 0.00002;
+  const done = Math.abs(pos - target) < (opening < 0 ? 0.0008 : 0.02) && Math.abs(speed) < (opening < 0 ? 0.00002 : 0.0005);
   if (done) { pos = target; speed = 0; }
   draw();
   raf = done ? 0 : requestAnimationFrame(tick);
+  if (done && opening >= 0) openCard(opening);
 }
 function go(v, force = 0.011) {
+  opening = -1;
   target = limit(v);
   spring = force;
   if (calm) { pos = target; speed = 0; draw(); return; }
   if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
 }
-function halt() { cancelAnimationFrame(raf); raf = 0; speed = 0; }
+function pick(i) {
+  go(i);
+  if (calm) openCard(i); else opening = i;
+}
+function halt() { opening = -1; cancelAnimationFrame(raf); raf = 0; speed = 0; }
 
 function layout() {
   const w = innerWidth, h = innerHeight;
@@ -186,6 +231,192 @@ function layout() {
   reach = clamp(Math.ceil((w / 2 / size * 1.5 - GAP) / STEP) + 3, 5, 24);
   draw();
 }
+
+// ---------- Couleur du disque, d'après le texte de format Discogs ----------
+const COLORS = {
+  'coke[- ]?bottle(?: green| clear)?': '#6fae93', 'sea ?foam|mint|menthe': '#8fd0b0', 'olive': '#6f7336', 'lime': '#a4cf3a',
+  'turquoise|teal|aqua|cyan': '#2a9ea3', 'green|vert|verte|emerald': '#2f8a4c',
+  'navy': '#1f2f5c', 'sky|baby blue': '#86bce0', 'blue|bleu|bleue|cobalt': '#2b5fae',
+  'burgundy|bordeaux|maroon|oxblood|wine': '#6a1f2c', 'red|rouge|ruby|crimson|cherry': '#a53338',
+  'coral|salmon|peach': '#e8886f', 'orange|tangerine': '#d9742b', 'amber|ambre': '#c9822a',
+  'magenta|fuchsia': '#c0327f', 'pink|rose|bubblegum': '#dd8aa6',
+  'violet|violette|purple|grape': '#6b3f95', 'lavender|lilac|lavande|lilas': '#ac97cc',
+  'yellow|jaune|lemon': '#e6c62f', 'gold|golden|dor[ée]e?': '#b8954a', 'bronze|copper': '#a0653c',
+  'brown|marron|brun': '#6b4530', 'beige|tan|sand': '#cdb893', 'cream|creme|crème|ivory|bone|eggshell|milky clear': '#e6decb',
+  'silver|argent[ée]?': '#a9adb3', 'gr[ea]y|gris|grise|smoke|smokey|smoky': '#77797d',
+  'white|blanc|blanche|milky': '#e4e3df', 'black|noir|noire': '#1d1d1f',
+};
+const NAMES = Object.entries(COLORS).map(([k, v]) => [new RegExp(`^(?:${k})$`, 'i'), v]);
+const FIND = new RegExp(`(?:\\b(light|pale|pastel|clair|dark|deep|neon|fluo|fluorescent|glow[- ]in[- ]the[- ]dark)\\s+)?(?<![\\p{L}])(${
+  Object.keys(COLORS).join('|')})(?![\\p{L}])(?:\\s+(fluo|clair|foncé))?`, 'giu');
+
+function mix(hex, to, k) {
+  const n = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const a = n(hex), b = n(to);
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join('');
+}
+function vivid(hex) {            // teintes fluo : plus claires et plus saturées
+  const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), lo = Math.min(...v), hi = Math.max(...v);
+  return '#' + v.map(c => Math.round(40 + (c - lo) / (hi - lo || 1) * 210).toString(16).padStart(2, '0')).join('');
+}
+function readDisc(d) {
+  const list = d.formats || [];
+  const vinyls = list.filter(f => /vinyl|flexi|lathe|acetate|shellac/i.test(f.name));
+  if (!vinyls.length && list.length) return list.some(f => /cd|dvd|blu-?ray/i.test(f.name)) ? { cd: true } : null;
+  for (const f of vinyls) {
+    const text = [f.text, ...(f.desc || [])].join(', ').split(/[,;]/)
+      .filter(s => !/label|sleeve|cover|jacket|pochette|obi|insert|artwork|friday|blue note/i.test(s)).join(', ');
+    const colors = [...text.matchAll(FIND)].map(([, pre = '', name, post = '']) => {
+      const c = NAMES.find(([r]) => r.test(name))[1], how = pre + post;
+      return /light|pale|pastel|clair/i.test(how) ? mix(c, '#ffffff', .4) : /dark|deep|foncé/i.test(how) ? mix(c, '#000000', .4)
+           : how ? vivid(c) : c;
+    });
+    const clear = /clear|transparent|translucent|crystal|cristal|transl/i.test(text);
+    if (!colors.length && !clear) continue;
+    const has = r => r.test(text);
+    const look = has(/splatter|splash|speckle|sprinkle|confetti|éclabouss/i) ? 'splatter'
+      : has(/split|half|two[- ]tone|bi-?colou?r|tri-?colou?r|stripe|quad/i) ? 'split'
+      : has(/spot|blob|inside|colou?r[- ]in[- ]colou?r|cent(er|re)/i) ? 'spot' : 'marble';
+    return { colors: [...new Set(colors)], clear, look: colors.length > 1 || has(/marble|swirl|galaxy|marbré/i) ? look : '' };
+  }
+  return { colors: ['#1d1d1f'], clear: false, look: '' };
+}
+
+function paintDisc(cv, info, seed) {
+  const N = 900, R = N / 2, g = cv.getContext('2d');
+  cv.width = cv.height = N;
+  let s = 7;
+  for (const c of seed) s = (s * 31 + c.charCodeAt(0)) >>> 0;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const ring = (r, w, c) => { g.beginPath(); g.arc(R, R, r, 0, 7); g.lineWidth = w; g.strokeStyle = c; g.stroke(); };
+  g.beginPath(); g.arc(R, R, R - 1, 0, 7); g.clip();
+  const shine = (stops, a) => {
+    const c = g.createConicGradient(a, R, R);
+    stops.forEach(([p, v]) => c.addColorStop(p, v));
+    g.fillStyle = c; g.fillRect(0, 0, N, N);
+  };
+  if (info.cd) {
+    g.fillStyle = '#c4c8ce'; g.fillRect(0, 0, N, N);
+    shine([[0, '#ffffff00'], [.06, '#8fd3ff88'], [.1, '#a6f0b588'], [.14, '#fff3a088'], [.18, '#ffb0c888'], [.24, '#ffffff00'],
+           [.5, '#ffffff00'], [.56, '#ffb0c888'], [.6, '#fff3a088'], [.64, '#a6f0b588'], [.68, '#8fd3ff88'], [.74, '#ffffff00'], [1, '#ffffff00']], -1.15);
+    ring(R - 4, 7, '#eef1f588'); ring(R - 14, 1.5, '#00000030');
+    return;
+  }
+  const cs = info.colors.length ? info.colors : ['#dfe7ea'], bare = !info.colors.length;
+  // fond : légèrement transparent pour les vinyles translucides
+  g.globalAlpha = bare ? .34 : info.clear ? .86 : 1;
+  g.fillStyle = cs[0]; g.fillRect(0, 0, N, N);
+  const others = cs.length > 1 ? cs.slice(1) : [mix(cs[0], '#ffffff', .45), mix(cs[0], '#000000', .35)];
+  if (info.look === 'split') {
+    cs.forEach((c, i) => { const a = 2 * Math.PI / cs.length; g.fillStyle = c; g.beginPath(); g.moveTo(R, R);
+      g.arc(R, R, R, i * a + (cs.length > 2 ? -.9 : 0), (i + 1) * a + (cs.length > 2 ? -.9 : 0)); g.fill(); });
+  } else if (info.look === 'spot') {
+    others.forEach((c, k) => { g.fillStyle = c; g.beginPath();
+      const p = [rnd() * 6, rnd() * 6, rnd() * 6], r0 = R * (.76 - k * .14);
+      for (let a = 0; a < 6.29; a += .03)
+        g.lineTo(...[Math.cos(a), Math.sin(a)].map(v => R + v * r0 * (1 + .05 * Math.sin(3 * a + p[0]) + .035 * Math.sin(7 * a + p[1]) + .02 * Math.sin(13 * a + p[2]))));
+      g.fill(); });
+  } else if (info.look === 'splatter') {
+    for (let i = 0; i < 520; i++) {
+      const a = rnd() * 6.283, r = R * (.35 + .65 * Math.sqrt(rnd())), w = 1.5 + rnd() ** 3 * 13;
+      g.fillStyle = others[i % others.length];
+      g.beginPath(); g.ellipse(R + Math.cos(a) * r, R + Math.sin(a) * r, w * (1 + rnd() * 3), w * .7, a, 0, 7); g.fill();
+    }
+  } else if (info.look === 'marble') {
+    g.filter = 'blur(7px)';      // ignoré par les anciens navigateurs, sans gravité
+    for (let i = 0; i < 90; i++) {
+      let a = rnd() * 6.283, r = R * (.3 + .7 * rnd());
+      g.globalAlpha = .2 + rnd() * .35; g.strokeStyle = others[i % others.length]; g.lineWidth = 6 + rnd() * 34; g.lineCap = 'round';
+      g.beginPath();
+      for (let k = 0; k < 14; k++) { a += .05; r += (rnd() - .5) * 34; g.lineTo(R + Math.cos(a) * r, R + Math.sin(a) * r); }
+      g.stroke();
+    }
+    g.filter = 'none';
+  }
+  g.globalAlpha = 1;
+  // grain, sillons, séparations entre les morceaux, reflets et bord
+  for (let i = 0; i < 5000; i++) {
+    g.fillStyle = i % 2 ? '#ffffff14' : '#00000014';
+    g.fillRect(rnd() * N, rnd() * N, 2, 2);
+  }
+  const dark = parseInt(cs[0].slice(1, 3), 16) < 50 && !bare && cs.length < 2;
+  for (let r = R * .4; r < R * .955; r += 3.2) ring(r, 1, dark ? '#ffffff09' : '#0000000d');
+  for (const k of [.52, .63, .72, .81, .89]) ring(R * (k + rnd() * .03), 2, dark ? '#00000080' : '#00000030');
+  shine([[0, '#ffffff00'], [.07, dark ? '#ffffff30' : '#ffffff26'], [.15, '#ffffff00'], [.27, '#00000018'], [.42, '#ffffff00'],
+         [.5, '#ffffff00'], [.57, '#ffffff22'], [.65, '#ffffff00'], [.8, '#00000018'], [1, '#ffffff00']], -1.05);
+  ring(R * .965, 2, '#00000038'); ring(R - 5, 8, dark ? '#ffffff1c' : '#ffffff24'); ring(R - 1.5, 2, dark ? '#ffffff38' : '#00000030');
+}
+
+// ---------- Fiche ----------
+const card = $('card'), sleeve = $('sleeve'), disc = $('disc');
+const EASE = 'cubic-bezier(.22,.8,.2,1)';
+let closing = false;
+
+function fromFlow() {            // place et taille de la pochette dans la roue, vues depuis la fiche
+  const face = live.get(shown)?.querySelector('.face');
+  if (!face) return 'none';
+  sleeve.getAnimations().forEach(a => a.cancel());
+  const a = face.getBoundingClientRect(), b = sleeve.getBoundingClientRect();
+  return `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})`;
+}
+function openCard(i) {
+  opening = -1;
+  const d = discs[i];
+  if (!d || !card.hidden) return;
+  $('name').textContent = d.title;
+  $('by').textContent = d.artist;
+  $('tags').replaceChildren(...[d.year, ...(d.tags || [])].filter(Boolean).map(v => {
+    const li = document.createElement('li');
+    li.textContent = v;
+    return li;
+  }));
+  sleeve.replaceChildren(blank(d));
+  if (d.cover) {
+    const img = new Image();
+    img.alt = '';
+    img.onerror = () => img.remove();
+    img.src = d.cover;
+    sleeve.append(img);
+  }
+  const info = readDisc(d);
+  disc.hidden = !info;
+  if (info) paintDisc(disc, info, d.title);
+  card.hidden = false;
+  card.scrollTop = 0;
+  for (const el of [flow, bar]) el.inert = true;
+  card.focus({ preventScroll: true });
+  if (calm) return;
+  const start = fromFlow();
+  card.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 260 });
+  sleeve.animate([{ transform: start }, { transform: 'none' }], { duration: 480, easing: EASE });
+  for (const el of [$('text'), $('close')])
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 220, fill: 'backwards' });
+  // le disque reste caché pendant le trajet, puis glisse hors de la pochette
+  disc.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], { duration: 470 });
+  disc.animate([{ transform: 'translateX(-25.7%) rotate(-50deg)' }, { transform: 'none' }],
+    { duration: 750, delay: 470, easing: EASE, fill: 'backwards' });
+}
+async function closeCard() {
+  if (card.hidden || closing) return;
+  closing = true;
+  if (!calm) {
+    const o = { duration: 200, easing: 'ease-in', fill: 'forwards' };
+    $('text').animate([{ opacity: 1 }, { opacity: 0 }], o);
+    $('close').animate([{ opacity: 1 }, { opacity: 0 }], o);
+    await disc.animate([{ transform: 'none' }, { transform: 'translateX(-25.7%) rotate(-30deg)' }], o).finished.catch(() => {});
+    disc.style.visibility = 'hidden';
+    const end = fromFlow(), p = { duration: 340, easing: EASE, fill: 'forwards' };
+    card.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], p);
+    await sleeve.animate([{ transform: 'none' }, { transform: end }], p).finished.catch(() => {});
+  }
+  card.hidden = true;
+  disc.style.visibility = '';
+  for (const el of [card, ...card.querySelectorAll('*')]) el.getAnimations().forEach(a => a.cancel());
+  for (const el of [flow, bar]) el.inert = false;
+  flow.focus({ preventScroll: true });
+  closing = false;
+}
+card.addEventListener('click', closeCard);
 
 // ---------- Doigt et souris ----------
 let drag = null;
@@ -218,7 +449,7 @@ function drop(e) {
     go(Math.round(pos + v * 285), 0.007);
   } else if (e.type === 'pointerup') {
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cover');
-    go(hit ? +hit.dataset.i : Math.round(pos));
+    if (hit) pick(+hit.dataset.i); else go(Math.round(pos));
   } else go(Math.round(pos));
 }
 flow.addEventListener('pointerup', drop);
@@ -237,6 +468,11 @@ flow.addEventListener('wheel', e => {
 }, { passive: false });
 
 addEventListener('keydown', e => {
+  if (!card.hidden) {
+    if (e.key === 'Escape') closeCard();
+    return;
+  }
+  if (e.key === 'Enter' && discs.length) { e.preventDefault(); pick(Math.round(limit(target))); return; }
   if (e.target === bar || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = Math.round(target);
   const to = { ArrowLeft: t - 1, ArrowRight: t + 1, PageUp: t - 10, PageDown: t + 10,
