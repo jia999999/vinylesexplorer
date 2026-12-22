@@ -23,7 +23,7 @@
   #flow.drag { cursor: grabbing; }
 
   .cover { position: absolute; left: 50%; top: calc(var(--cy) - var(--s) / 2);
-           width: var(--s); height: var(--s); margin-left: calc(var(--s) / -2);
+           width: calc(var(--s) * var(--r, 1)); height: var(--s); margin-left: calc(var(--s) * var(--r, 1) / -2);
            transform-origin: 50% 100%;   /* toutes les pochettes sont posées au même niveau */
            transform-style: preserve-3d; will-change: transform; }
   .face, .mirror { position: absolute; left: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1d; }
@@ -41,6 +41,9 @@
   .right .spine img { left: auto; right: 0; }
   .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
                pointer-events: none; -webkit-user-drag: none; }
+  /* carte postale sonore : ni tranche ni disque, juste la carte et son trou */
+  .postcard .spine { display: none; }
+  .postcard .hole { transform: translate(-50%, -50%); aspect-ratio: 1; background: #000; box-shadow: none; }
   .blank { position: absolute; inset: 0; padding: 9%; display: flex; flex-direction: column;
            justify-content: flex-end; gap: .25em; font-size: calc(var(--s) * .075); line-height: 1.15;
            overflow-wrap: anywhere; }
@@ -74,6 +77,8 @@
   #card[hidden] { display: none; }
   #card::before, #card::after { content: ""; margin: auto; }   /* centre la fiche si elle est courte */
   #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
+  #art.postcard { width: calc(var(--d) * var(--r)); cursor: pointer; }
+  #art.postcard #sleeve { width: 100%; }
   #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; }
   #wax { display: block; width: 100%; height: 100%; transform-origin: 50.3% 50%;   /* trou à peine décentré : le disque ondule */ will-change: transform; }
   /* lumière : elle reste en place pendant que le disque tourne dessous */
@@ -203,10 +208,27 @@ function blank(d) {
   return el;
 }
 
+// Cartes postales sonores : zone utile de la photo (fractions), trou, et hauteur réelle en cm.
+// « photo » : le recadrage ne vaut que pour cette image ; si elle change sur Discogs, on l'affiche entière.
+const CARDS = {
+  11173797: { photo: 'MDMtNDU3OS5wbmc', x: 65 / 526, y: 22 / 599, w: 398 / 526, h: 542 / 599, ratio: 398 / 542, hole: [.496, .53, .056], cm: 21 },
+};
+function trim(img, d) {          // cadre l'image sur la carte ; renvoie aussi le trou
+  const c = d.card;
+  if (!c) return [img];
+  Object.assign(img.style, { inset: 'auto', width: 100 / c.w + '%', height: 100 / c.h + '%', maxWidth: 'none',
+    left: -100 * c.x / c.w + '%', top: -100 * c.y / c.h + '%', objectFit: 'fill' });
+  const hole = document.createElement('i');
+  hole.className = 'hole';
+  Object.assign(hole.style, { left: c.hole[0] * 100 + '%', top: c.hole[1] * 100 + '%', width: c.hole[2] * 100 + '%' });
+  return [img, hole];
+}
+
 function makeCover(i) {
   const d = discs[i], el = document.createElement('div');
   el.className = 'cover';
   el.dataset.i = i;
+  if (d.card) { el.classList.add('postcard'); el.style.setProperty('--r', d.card.ratio); }
   for (const cls of ['face', 'mirror', 'spine']) {
     const side = document.createElement('div');
     side.className = cls;
@@ -218,7 +240,7 @@ function makeCover(i) {
       img.decoding = 'async';
       img.onerror = () => img.remove();
       img.src = d.cover;
-      side.append(img);
+      side.append(...trim(img, d));
     }
     el.append(side);
   }
@@ -231,10 +253,10 @@ function draw() {
   // position de chaque pochette, selon sa taille et celle du centre
   const lo = Math.floor(limit(pos)), hi = Math.min(lo + 1, discs.length - 1), part = limit(pos) - lo;
   const here = place[lo] + (place[hi] - place[lo]) * part + (pos - limit(pos)) * STEP;
-  const mid = discs[lo].scale + (discs[hi].scale - discs[lo].scale) * part;
+  const mid = discs[lo].span + (discs[hi].span - discs[lo].span) * part;
   const bend = d => { const n = clamp(d, -1, 1); return n * (1.5 - 0.5 * n * n); };   // rotation adoucie
   const xOf = i => (place[i] - here
-    + bend(i - pos) * ((0.5 - STEP / 2) * mid + (GAP - 0.5 - STEP / 2) * discs[i].scale)) * size;
+    + bend(i - pos) * ((0.5 - STEP / 2) * mid + (GAP - 0.5 - STEP / 2) * discs[i].span)) * size;
   const edge = wide * 0.72 + size * 0.4;
   let from = lo, to = hi;
   while (from > 0 && xOf(from - 1) > -edge) from--;
@@ -633,9 +655,11 @@ function openCard(i) {
     img.alt = '';
     img.onerror = () => img.remove();
     img.src = d.cover;
-    sleeve.append(img);
+    sleeve.append(...trim(img, d));
   }
-  const info = readDisc(d);
+  $('art').classList.toggle('postcard', !!d.card);
+  $('art').style.setProperty('--r', d.card ? d.card.ratio : 1);
+  const info = d.card ? null : readDisc(d);
   disc.hidden = !info;
   card.hidden = false;
   if (info) drawDisc(d, info);
@@ -765,7 +789,7 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 
 async function openDiscs() {
   const d = current;
-  if (!d || moving || closing) return;
+  if (!d || d.card || moving || closing) return;
   const list = discsOf(d);
   if (!list.length) return;
   moving = true;
@@ -936,7 +960,7 @@ addEventListener('pageshow', checkUpdate);
 
 // ---------- Taille réelle et ordre : du plus grand au plus petit, puis les CD ----------
 // côté de la pochette en centimètres, dans l'ordre d'affichage
-const FORMATS = { p12: 31.5, p10: 26, p7: 18, autre: 12.5, cd: 12.5 };
+const FORMATS = { p12: 31.5, p10: 26, carte: 21, p7: 18, autre: 12.5, cd: 12.5 };
 function formatOf(d) {
   const list = d.formats || [], vinyl = list.filter(f => /vinyl|lathe|acetate|shellac/i.test(f.name));
   const desc = vinyl.flatMap(f => f.desc || []);
@@ -949,10 +973,16 @@ function formatOf(d) {
 let place = [];                  // position de chaque disque le long de l'étagère
 function arrange() {
   const order = Object.keys(FORMATS);
-  for (const d of discs) { d.format = formatOf(d); d.scale = FORMATS[d.format] / FORMATS.p12; }
+  for (const d of discs) {
+    const c = CARDS[d.id];
+    if (c && d.cover.includes(c.photo)) d.card = c;
+    d.format = d.card ? 'carte' : formatOf(d);
+    d.scale = (d.card?.cm || FORMATS[d.format]) / FORMATS.p12;
+    d.span = d.scale * (d.card?.ratio || 1);     // largeur occupée
+  }
   discs.sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format));   // sinon, ordre par artiste
   place = [];
-  discs.forEach((d, i) => place.push(i ? place[i - 1] + STEP * (discs[i - 1].scale + d.scale) / 2 : 0));
+  discs.forEach((d, i) => place.push(i ? place[i - 1] + STEP * (discs[i - 1].span + d.span) / 2 : 0));
 }
 
 // ---------- Chargement ----------
