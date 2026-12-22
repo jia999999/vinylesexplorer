@@ -309,7 +309,7 @@ const COLORS = {
   'coral|salmon|peach': '#e8886f', 'orange|tangerine': '#d9742b', 'amber|ambre': '#c9822a',
   'magenta|fuchsia': '#c0327f', 'pink|rose|bubblegum': '#dd8aa6',
   'violet|violette|purple|grape': '#6b3f95', 'lavender|lilac|lavande|lilas': '#ac97cc',
-  'yellow|jaune|lemon': '#e6c62f', 'gold|golden|dor[ée]e?': '#b8954a', 'bronze|copper': '#a0653c',
+  'yellow flame': '#f0b414', 'yellow|jaune|lemon': '#e6c62f', 'gold|golden|dor[ée]e?': '#b8954a', 'bronze|copper': '#a0653c',
   'brown|marron|brun': '#6b4530', 'beige|tan|sand': '#cdb893', 'cream|creme|crème|ivory|bone|eggshell|milky clear': '#e6decb',
   'silver|argent[ée]?': '#a9adb3', 'gr[ea]y|gris|grise|smoke|smokey|smoky': '#77797d',
   'white|blanc|blanche|milky': '#e4e3df', 'black|noir|noire': '#0a0a0b',
@@ -339,13 +339,15 @@ function readDisc(d) {
       return /light|pale|pastel|clair/i.test(how) ? mix(c, '#ffffff', .4) : /dark|deep|foncé/i.test(how) ? mix(c, '#000000', .4)
            : how ? vivid(c) : c;
     });
+    const flame = /flame|flamme/i.test(text);      // « Flame » : légèrement veiné d'orange
+    if (flame && colors.length) colors.push('#e2850c');
     const clear = /clear|transparent|translucent|crystal|cristal|transl/i.test(text);
     if (!colors.length && !clear) continue;
     const has = r => r.test(text);
     const look = has(/splatter|splash|speckle|sprinkle|confetti|éclabouss/i) ? 'splatter'
       : has(/split|half|two[- ]tone|bi-?colou?r|tri-?colou?r|stripe|quad/i) ? 'split'
       : has(/spot|blob|inside|colou?r[- ]in[- ]colou?r|cent(er|re)/i) ? 'spot' : 'marble';
-    return { colors: [...new Set(colors)], clear, look: colors.length > 1 || has(/marble|swirl|galaxy|marbré/i) ? look : '' };
+    return { ...(flame && { soft: true }), colors: [...new Set(colors)], clear, look: colors.length > 1 || has(/marble|swirl|galaxy|marbré/i) ? look : '' };
   }
   return { colors: ['#0a0a0b'], clear: false, look: '' };
 }
@@ -471,7 +473,7 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
     m.width = m.height = M; q.lineCap = 'round';
     for (let i = 0; i < 90; i++) {
       let a = rnd() * 6.283, r = M / 2 * (.3 + .7 * rnd());
-      q.globalAlpha = .25 + rnd() * .4; q.strokeStyle = others[i % others.length]; q.lineWidth = 1 + rnd() * 4;
+      q.globalAlpha = (.25 + rnd() * .4) * (info.soft ? .36 : 1); q.strokeStyle = others[i % others.length]; q.lineWidth = 1 + rnd() * 4;
       q.beginPath();
       for (let k = 0; k < 14; k++) { a += .05; r += (rnd() - .5) * 4; q.lineTo(M / 2 + Math.cos(a) * r, M / 2 + Math.sin(a) * r); }
       q.stroke();
