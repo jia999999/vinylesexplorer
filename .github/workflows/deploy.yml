@@ -1,19 +1,32 @@
-name: Essai image
+name: Essai photos
 on: { workflow_dispatch: }
 permissions: { contents: read }
 jobs:
   essai:
     runs-on: ubuntu-latest
     steps:
+      - run: pip install -q pillow requests
       - env: { DISCOGS_TOKEN: "${{ secrets.DISCOGS_TOKEN }}" }
         run: |
-          cat > "$RUNNER_TEMP/v.mjs" <<'EOF'
-          const get = async p => { const r = await fetch('https://api.discogs.com' + p, { headers: { Authorization: `Discogs token=${process.env.DISCOGS_TOKEN}`, 'User-Agent': 'MaCollectionCoverFlow/1.0' } }); if (!r.ok) throw new Error(r.status + p); return r.json(); };
-          const nom = u => { try { return Buffer.from(u.split('/').slice(-20).join('').replace(/^.*?(czM6)/, '$1').replace(/\.\w+$/, ''), 'base64url').toString(); } catch { return u; } };
-          const { username } = await get('/oauth/identity');
-          const r = await get('/releases/37785291');
-          console.log('@@' + JSON.stringify({ changed: r.date_changed, status: r.status, images: (r.images || []).map(i => [i.type, i.width, i.height, nom(i.uri), i.uri]) }));
-          const c = await get(`/users/${encodeURIComponent(username)}/collection/releases/37785291`);
-          console.log('@@' + JSON.stringify({ collection: c.releases.map(x => nom(x.basic_information.cover_image)) }));
+          cat > "$RUNNER_TEMP/v.py" <<'EOF'
+          import requests,os,time,io,base64,json
+          from PIL import Image,ImageDraw
+          H={'Authorization':'Discogs token='+os.environ['DISCOGS_TOKEN'],'User-Agent':'MaCollectionCoverFlow/1.0'}
+          g=lambda p:requests.get('https://api.discogs.com'+p,headers=H).json()
+          u=g('/oauth/identity')['username'];T=[]
+          for b in g(f'/users/{u}/collection/folders/0/releases?per_page=100')['releases']:
+              r=g('/releases/%d'%b['id']);time.sleep(1.1)
+              im=r.get('images',[])
+              print('@@I'+json.dumps(dict(id=b['id'],t=r['title'],n=len(im),f=[[f['name'],f.get('qty'),f.get('text','')] for f in r['formats']],l=[[x['name'],x['catno']] for x in r.get('labels',[])])),flush=True)
+              for k,i in enumerate(im[1:],1):
+                  try:
+                      q=requests.get(i['uri'],headers={'User-Agent':H['User-Agent']});T.append((f"{b['id']}/{k}",Image.open(io.BytesIO(q.content)).convert('RGB')))
+                  except Exception as e:print('@@E',b['id'],k,q.status_code)
+          for s in range(0,len(T),70):
+              S=Image.new('RGB',(2000,1470),'#333');d=ImageDraw.Draw(S)
+              for n,(t,i) in enumerate(T[s:s+70]):
+                  i.thumbnail((196,190));x,y=n%10*200,n//10*210;S.paste(i,(x,y));d.text((x+2,y+192),t,fill='white',font_size=15)
+              o=io.BytesIO();S.save(o,'JPEG',quality=80);z=base64.b64encode(o.getvalue()).decode()
+              for k in range(0,len(z),8000):print('@@S%d '%(s//70)+z[k:k+8000])
           EOF
-          node "$RUNNER_TEMP/v.mjs"
+          python "$RUNNER_TEMP/v.py"
