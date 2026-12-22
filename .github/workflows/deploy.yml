@@ -36,7 +36,7 @@ jobs:
           grep -q "$V" _site/index.html
           echo "$V" > _site/version.txt
           cat > "$RUNNER_TEMP/collection.mjs" <<'EOF'
-          import { writeFile } from 'node:fs/promises';
+          import { readFile, writeFile } from 'node:fs/promises';
 
           const token = (process.env.DISCOGS_TOKEN || '').trim();
           if (!token) {
@@ -75,7 +75,7 @@ jobs:
             for (const { basic_information: b } of data.releases) {
               discs.push({ id: b.id, title: b.title, artist: artists(b.artists), year: b.year || 0,
                            cover: b.cover_image || b.thumb || '',
-                           formats: (b.formats || []).map(f => ({ name: f.name || '', text: f.text || '',
+                           formats: (b.formats || []).map(f => ({ name: f.name || '', text: f.text || '', qty: +f.qty || 1,
                                                                   desc: f.descriptions || [] })) });
             }
             await wait(1100);   // limite de Discogs : 60 requêtes par minute
@@ -98,17 +98,28 @@ jobs:
           } catch {}
           const line = t => ({ p: t.position || '', t: t.title || '', d: t.duration || '',
                                a: t.artists ? artists(t.artists) : '', h: t.type_ === 'heading' ? 1 : 0 });
+          // photos des étiquettes centrales choisies à la main (labels.json) : nom du fichier et cercle
+          const chosen = JSON.parse(await readFile('labels.json', 'utf8'));
+          const fileOf = u => { const p = u.split('/'), i = p.findIndex(x => x.startsWith('czM6'));
+            return i < 0 ? '' : Buffer.from(p.slice(i).join('').replace(/\.\w+$/, ''), 'base64url').toString().split('/').pop(); };
           const tracks = {}, today = Math.floor(Date.now() / 864e5);
           for (const { id, title } of discs) {
             if (tracks[id]) continue;
-            if (known[id] && today - known[id].day < 30) { tracks[id] = known[id]; continue; }
+            const key = 'v2' + JSON.stringify(chosen[id] || '');
+            if (known[id]?.key === key && today - known[id].day < 30) { tracks[id] = known[id]; continue; }
             try {
               const r = await get(`/releases/${id}`);
               // une « suite » (index) est remplacée par ses morceaux quand ils ont leur propre position
               const list = (r.tracklist || []).flatMap(t =>
                 t.type_ === 'index' && !t.position && t.sub_tracks?.length
                   ? [{ ...line(t), h: 1 }, ...t.sub_tracks.map(line)] : [line(t)]);
-              tracks[id] = { day: today, list };
+              const labels = {};
+              for (const [n, { f, ...circle }] of Object.entries(chosen[id] || {})) {
+                const u = (r.images || []).map(i => i.uri).find(u => fileOf(u || '') === f);
+                if (u) labels[n] = { u, ...circle };
+              }
+              const by = [r.labels?.[0]?.name, r.labels?.[0]?.catno].map(x => !x || x === 'none' ? '' : x.replace(/ \(\d+\)$/, ''));
+              tracks[id] = { day: today, key, list, by, labels };
             } catch (e) {
               console.log(`Titres indisponibles pour « ${title} » : ${e.message}`);
               if (known[id]) tracks[id] = known[id];

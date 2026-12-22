@@ -108,6 +108,26 @@
            border-radius: 1px; background: #fff; transform: rotate(45deg); }
   #close::after { transform: rotate(-45deg); }
   #close:focus-visible { outline: 2px solid #6ea8ff; outline-offset: 2px; }
+  /* ---------- Disques sortis de la pochette ---------- */
+  #art { cursor: zoom-in; }
+  #discs { position: fixed; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center;
+           gap: 0 20px; cursor: zoom-out; }
+  #discs[hidden] { display: none; }
+  .vinyl { flex: none; width: var(--v); }
+  .plate { position: relative; width: var(--v); height: var(--v); }
+  .turn { position: absolute; inset: 0; transform-origin: 50.3% 50%; will-change: transform; }
+  .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .vinyl p { height: 34px; padding-top: 8px; text-align: center; font-size: 14px; color: #98989f; }
+  .hub { position: absolute; border-radius: 50%; overflow: hidden; background: #1b1b1d; color: #fff; }
+  .hub img { position: absolute; max-width: none; }
+  .hub.drawn img { inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .hub.drawn::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.42); }
+  .hub div { position: absolute; z-index: 1; left: 14%; right: 14%; text-align: center; line-height: 1.2; overflow: hidden;
+             text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .hub .up { bottom: 59%; max-height: 30%; } .hub .down { top: 60%; }
+  .hub b { display: block; }
+  .clamp { position: absolute; border-radius: 50%; background: rgba(120,126,134,.55); box-shadow: 0 0 0 1px rgba(255,255,255,.5), inset 0 0 0 1px rgba(255,255,255,.25); }
+  .hole { position: absolute; border-radius: 50%; background: #0f0f0f; box-shadow: inset 0 1px 2px #000, 0 0 0 1px rgba(255,255,255,.12); }
   @media (orientation: landscape) {
     #card { --d: min(38vw, 74vh, 520px); flex-direction: row; align-items: center; gap: 4vw;
             padding: 16px calc(env(safe-area-inset-right) + 72px) 16px calc(env(safe-area-inset-left) + 24px); }
@@ -140,6 +160,7 @@
 <div id="card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="name" hidden>
   <div id="art"><div id="disc" aria-hidden="true"><canvas id="wax"></canvas><canvas id="light"></canvas></div><div id="sleeve"></div></div>
   <div id="text"><h1 id="name"></h1><h2 id="by"></h2><p id="year"></p><div id="tracks"></div></div>
+  <div id="discs" hidden></div>
   <button id="close" type="button" aria-label="Fermer"></button>
 </div>
 
@@ -324,7 +345,7 @@ function readDisc(d) {
 
 // Dessine deux couches : la matière (elle tourne) et la lumière (elle ne bouge pas).
 // « parts » : durée relative de chaque morceau de la face A, pour placer les séparations.
-function paintDisc(wax, light, info, seed, parts, N) {
+function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
   const R = N / 2, g = wax.getContext('2d', { willReadFrequently: true }), h = light.getContext('2d');
   wax.width = wax.height = light.width = light.height = N;
   let s = 7;
@@ -384,7 +405,7 @@ function paintDisc(wax, light, info, seed, parts, N) {
   const noise = step => { const v = Array.from({ length: Math.ceil(L / step) + 2 }, rnd);
     return r => { const x = r / step, i = Math.floor(x), f = x - i; return (v[i] + (v[i + 1] - v[i]) * f * f * (3 - 2 * f)) * 2 - 1; }; };
   const u = N / 900, fine = noise(1.3), mid = noise(3.5 * u), wide = noise(15 * u), slow = noise(30 * u);
-  const IN = .37, OUT = .955, total = parts.reduce((a, b) => a + b, 0) || 1, cuts = [OUT];
+  const OUT = .955, total = parts.reduce((a, b) => a + b, 0) || 1, cuts = [OUT];
   let at = OUT;
   for (const p of parts) cuts.push(at -= (OUT - IN) * p / total);
   for (let r = 0; r < L; r++) {
@@ -519,6 +540,7 @@ function openCard(i) {
   opening = -1;
   const d = discs[i];
   if (!d || !card.hidden) return;
+  current = d;
   $('name').textContent = d.title;
   $('by').textContent = d.artist;
   $('year').textContent = d.year || '';
@@ -556,7 +578,7 @@ function openCard(i) {
     { duration: 750, delay: 470, easing: EASE, fill: 'backwards' });
 }
 async function closeCard() {
-  if (card.hidden || closing) return;
+  if (card.hidden || closing || moving) return;
   closing = true;
   if (!calm) {
     const o = { duration: 200, easing: 'ease-in', fill: 'forwards' };
@@ -576,7 +598,171 @@ async function closeCard() {
   closing = false;
 }
 // le toucher qui ouvre la fiche produit aussi un « clic » : on l'ignore
-card.addEventListener('click', e => { if (!e.target.closest('#text') && performance.now() - openedAt > 450) closeCard(); });
+card.addEventListener('click', e => {
+  if (performance.now() - openedAt < 450) return;
+  if (stage.hidden && e.target.closest('#art') && !disc.hidden) openDiscs();
+  else if (!stage.hidden || !e.target.closest('#text')) goBack();
+});
+function goBack() { if (stage.hidden) closeCard(); else closeDiscs(); }
+
+// ---------- Disques sortis de la pochette ----------
+const stage = $('discs');
+let current = null, moving = false, lead = 0;
+const FACE = { p12: .333, p10: .4, p7: .5 };       // rayon de l'étiquette, selon la taille du disque
+const pct = v => v * 100 + '%';
+
+function discsOf(d) {
+  const all = d.formats || [], more = tracks[d.id] || {}, songs = (more.list || []).filter(t => !t.h);
+  const spread = r => all.filter(f => r.test(f.name)).flatMap(f => Array(Math.min(f.qty || 1, 12)).fill(f));
+  const vinyls = spread(/vinyl|flexi|lathe|acetate|shellac/i), cds = spread(/^(cd|dvd|blu-?ray)/i);
+  const side = t => sideOf(t.p) || ['Vinyle', 1];
+  // Discogs compte parfois mal les disques : les faces des titres font foi
+  const last = Math.max(0, ...songs.map(side).filter(s => s[0] === 'Vinyle').map(s => s[1]));
+  while (vinyls.length && vinyls.length < Math.min(last, 12)) vinyls.push(vinyls.at(-1));
+  const make = (kind, f, i) => {
+    const mine = songs.filter(t => { const s = side(t); return s[0] === kind && s[1] === i + 1; });
+    const letters = [...new Set(mine.map(t => t.p.match(/[A-Z]/i)?.[0].toUpperCase()).filter(Boolean))];
+    const first = mine.filter(t => t.p.toUpperCase().includes(letters[0]));
+    return { kind, n: i + 1, info: kind === 'CD' ? { cd: true } : readDisc({ formats: [f] }), letters,
+             parts: (first.length ? first : mine).map(t => { const [m, s] = t.d.split(':').map(Number); return m * 60 + s || 200; }),
+             fast: (f.desc || []).includes('45 RPM'), photo: more.labels?.[(kind === 'CD' ? 'C' : 'V') + (i + 1)], by: more.by || [] };
+  };
+  return [...vinyls.map((f, i) => make('Vinyle', f, i)), ...cds.map((f, i) => make('CD', f, i))];
+}
+
+// Étiquette centrale : la vraie photo si on l'a, sinon une étiquette dessinée avec la pochette
+function addHub(turn, d, x, size) {
+  const cd = x.kind === 'CD', r = cd ? 1 : FACE[d.format] || .333, p = x.photo;
+  const round = (cls, k) => { const e = document.createElement('div'); e.className = cls;
+    Object.assign(e.style, { width: pct(k), height: pct(k), left: pct((1 - k) / 2), top: pct((1 - k) / 2) }); return e; };
+  let hole = cd ? .125 : .024;
+  if (p || !cd) {
+    const hub = round('hub' + (p ? '' : ' drawn'), r);
+    const drawn = () => {
+      hub.className = 'hub drawn';
+      const img = new Image(); img.alt = ''; img.src = d.cover; img.onerror = () => img.remove();
+      const up = document.createElement('div'), down = document.createElement('div'), b = document.createElement('b');
+      up.className = 'up'; down.className = 'down';
+      up.style.fontSize = down.style.fontSize = size * r * .058 + 'px';
+      b.textContent = d.title.trim(); up.append(d.artist, b);
+      down.append([x.letters[0] && 'Face ' + x.letters[0], x.fast ? '45 tours' : ''].filter(Boolean).join(' · '),
+                  document.createElement('br'), x.by.filter(Boolean).join(' · '));
+      hub.replaceChildren(...(d.cover ? [img] : []), up, down);
+    };
+    if (p) {
+      const img = new Image(), w = 2 * p.r;
+      img.alt = ''; img.src = p.u; img.onerror = cd ? () => hub.remove() : drawn;
+      Object.assign(img.style, { width: pct(p.w / w), left: pct(-(p.x - p.r) / w), top: pct(-(p.y - p.r) / w) });
+      hub.append(img);
+      if (p.o) hole = p.o * r;
+    } else drawn();
+    turn.append(hub);
+  }
+  if (cd && !p) turn.append(round('clamp', .29));
+  turn.append(round('hole', hole));
+}
+const spinFor = x => ({ duration: x.fast ? 1850 : 2500, iterations: Infinity });
+const TURN = [{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }];
+
+function sizeDiscs() {           // la plus grande taille qui fait tenir tous les disques à l'écran
+  const n = stage.children.length, wide = innerWidth > innerHeight, cap = n > 1 ? 34 : 0;
+  const W = innerWidth - (wide ? 150 : 36), H = innerHeight - (wide ? 36 : 150);
+  let best = 0, cols = 1;
+  for (let c = 1; c <= n; c++) {
+    const v = Math.min((W - 20 * (c - 1)) / c, H / Math.ceil(n / c) - cap);
+    if (v > best) { best = v; cols = c; }
+  }
+  best = Math.floor(best);
+  stage.style.setProperty('--v', best + 'px');
+  stage.style.padding = `0 ${Math.floor((innerWidth - cols * best - 20 * (cols - 1)) / 2) - 2}px`;
+  return best;
+}
+const flyFrom = (el, a) => {
+  const b = el.getBoundingClientRect();
+  return `translate(${a.left + a.width / 2 - b.left - b.width / 2}px, ${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})`;
+};
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+async function openDiscs() {
+  const d = current;
+  if (!d || moving || closing) return;
+  const list = discsOf(d);
+  if (!list.length) return;
+  moving = true;
+  const same = JSON.stringify(readDisc(d));
+  lead = Math.max(0, list.findIndex(x => JSON.stringify(x.info) === same));
+  const now = wax.getAnimations()[0]?.currentTime || 0;
+  // le disque de la fiche reçoit son étiquette et finit de sortir de la pochette
+  const small = document.createElement('div');
+  small.className = 'turn'; small.id = 'mini';
+  addHub(small, d, list[lead], disc.clientWidth);
+  wax.after(small);
+  let out = null;
+  if (!calm) {
+    small.animate(TURN, spinFor(list[lead])).currentTime = now;
+    disc.getAnimations().forEach(a => a.finish());
+    out = disc.animate([{ transform: 'none' }, { transform: 'translateX(78%)' }], { duration: 420, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).finished;
+    await pause(30);
+  }
+  stage.replaceChildren(...list.map(() => { const e = document.createElement('div'); e.className = 'vinyl'; return e; }));
+  stage.style.visibility = 'hidden';
+  stage.hidden = false;
+  const size = sizeDiscs(), N = clamp(Math.round(size * (devicePixelRatio || 1)), 400, 1100);
+  for (const [i, x] of list.entries()) {
+    const plate = document.createElement('div'), turn = document.createElement('div');
+    const a = document.createElement('canvas'), b = document.createElement('canvas');
+    plate.className = 'plate'; turn.className = 'turn';
+    paintDisc(a, b, x.info, d.title + (i === lead ? '' : i), x.parts.length ? x.parts : [4, 5, 4, 3, 5], N, x.kind === 'CD' ? .37 : (FACE[d.format] || .333) + .045);
+    turn.append(a);
+    addHub(turn, d, x, size);
+    plate.append(turn, b);
+    stage.children[i].append(plate);
+    if (list.length > 1) {
+      const p = document.createElement('p'), alone = list.filter(y => y.kind === x.kind).length < 2;
+      p.textContent = (alone ? x.kind : `${x.kind} ${x.n}`) + (x.kind === 'CD' || !x.letters.length ? '' : ` · ${x.letters.length > 1 ? 'faces' : 'face'} ${x.letters.join(' et ')}`);
+      stage.children[i].append(p);
+    }
+    if (!calm) { turn.animate(TURN, spinFor(x)); await pause(0); }
+  }
+  if (out) await out.catch(() => {});
+  const from = disc.getBoundingClientRect();
+  disc.style.visibility = 'hidden';
+  stage.style.visibility = '';
+  stage.style.backgroundColor = '#0f0f0f';
+  if (!calm) {
+    const t = small.getAnimations()[0]?.currentTime || 0;
+    stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
+    await Promise.all([...stage.children].map((el, i) => {
+      const plate = el.firstChild, wait = i === lead ? 0 : 120 + i * 70, p = el.children[1];
+      if (i === lead) plate.firstChild.getAnimations()[0].currentTime = t;
+      p?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 450, fill: 'backwards' });
+      if (i !== lead) plate.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: wait, fill: 'backwards' });
+      return plate.animate([{ transform: flyFrom(plate, from) }, { transform: 'none' }], { duration: 560, delay: wait, easing: EASE, fill: 'backwards' }).finished.catch(() => {});
+    }));
+  }
+  moving = false;
+}
+async function closeDiscs() {
+  if (moving || stage.hidden) return;
+  moving = true;
+  if (!calm) {
+    const to = disc.getBoundingClientRect(), o = { duration: 340, easing: 'cubic-bezier(.4,0,.3,1)', fill: 'forwards' };
+    stage.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], o);
+    await Promise.all([...stage.children].map((el, i) => {
+      el.children[1]?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
+      if (i !== lead) el.firstChild.animate([{ opacity: 1 }, { opacity: 0 }], o);
+      return el.firstChild.animate([{ transform: 'none' }, { transform: flyFrom(el.firstChild, to) }], o).finished.catch(() => {});
+    }));
+  }
+  disc.style.visibility = '';
+  stage.hidden = true;
+  stage.replaceChildren();       // libère la mémoire des dessins
+  if (!calm) await disc.animate([{ transform: 'translateX(78%)' }, { transform: 'none' }], { duration: 380, easing: EASE }).finished.catch(() => {});
+  disc.getAnimations().forEach(a => a.cancel());
+  $('mini')?.remove();
+  moving = false;
+}
+addEventListener('resize', () => { if (!stage.hidden) sizeDiscs(); });
 
 // ---------- Doigt et souris ----------
 let drag = null;
@@ -629,7 +815,8 @@ flow.addEventListener('wheel', e => {
 
 addEventListener('keydown', e => {
   if (!card.hidden) {
-    if (e.key === 'Escape') closeCard();
+    if (e.key === 'Escape') goBack();
+    if (e.key === 'Enter' && stage.hidden && document.activeElement !== $('close')) { e.preventDefault(); openDiscs(); }
     return;
   }
   if (e.key === 'Enter' && discs.length) { e.preventDefault(); pick(Math.round(limit(target))); return; }
