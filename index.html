@@ -117,6 +117,19 @@
     #text { flex: 1 1 0; max-width: 480px; max-height: 100%; overflow: hidden auto; overscroll-behavior: contain;
             padding: 8px 14px 8px 0; }
   }
+  /* ordinateur : fiche centrée, qui grandit avec l'écran */
+  @media (orientation: landscape) and (min-width: 1000px) and (min-height: 500px) {
+    #card { --d: min(34vw, 66vh, 1040px); justify-content: center; gap: calc(var(--d) * .12); padding: 32px 80px; }
+    #text { flex: 0 1 calc(var(--d) * .95); max-width: none; max-height: min(100%, calc(var(--d) * 1.2));
+            font-size: clamp(15px, calc(var(--d) * .027), 28px); }
+    #text h1 { font-size: clamp(30px, calc(var(--d) * .085), 84px); }
+    #text h2 { font-size: clamp(20px, calc(var(--d) * .055), 54px); }
+    #year { font-size: .9em; }
+    #tracks h3 { font-size: 1.15em; }
+    #tracks h4 { font-size: .95em; }
+    #tracks li { font-size: 1em; padding: .6em 0; }
+    #tracks small { font-size: .87em; }
+  }
 </style>
 </head>
 <body>
