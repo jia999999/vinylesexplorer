@@ -11,13 +11,19 @@ jobs:
           cat > "$RUNNER_TEMP/v.py" <<'EOF'
           import requests,os,time,base64,json
           H={'Authorization':'Discogs token='+os.environ['DISCOGS_TOKEN'],'User-Agent':'MaCollectionCoverFlow/1.0'}
-          g=lambda p:requests.get('https://api.discogs.com'+p,headers=H).json()
-          u=g('/oauth/identity')['username']
-          for b in g(f'/users/{u}/collection/folders/0/releases?per_page=100&sort=added&sort_order=desc&t={time.time()}')['releases'][:2]:
-              r=g('/releases/%d'%b['id']);im=r.get('images',[])
-              print('@@I'+json.dumps(dict(id=b['id'],added=b['date_added'],a=r['artists_sort'],t=r['title'],y=r.get('year'),f=r['formats'],l=[[x['name'],x['catno']] for x in r.get('labels',[])],tr=[x['position']+' '+x['title'] for x in r['tracklist']])),flush=True)
+          def g(p,**q):
+              time.sleep(1.1);return requests.get('https://api.discogs.com'+p,headers=H,params=q).json()
+          r=g('/releases/13814726');m=r.get('master_id');print('@@I master',m,flush=True)
+          ids=[13814726]
+          if m:ids+=[v['id'] for v in g(f'/masters/{m}/versions',per_page=100).get('versions',[])]
+          for q in ('Nekfeu Les Étoiles Vagabondes','Nekfeu Etoiles Vagabondes Expansion','Nekfeu Vagabondes'):
+              for s in g('/database/search',q=q,type='release',per_page=50).get('results',[]):ids.append(s['id'])
+          for d in dict.fromkeys(ids):
+              r=g(f'/releases/{d}');im=r.get('images',[])
+              print('@@I'+json.dumps([d,r.get('artists_sort'),r.get('title'),r.get('year'),r.get('country'),[[f['name'],f.get('qty'),f.get('text'),f.get('descriptions')] for f in r.get('formats',[])],len(im)],ensure_ascii=False),flush=True)
+              if not any(f['name']=='Vinyl' for f in r.get('formats',[])):continue
               for k,i in enumerate(im):
-                  z=base64.b64encode(requests.get(i['uri'],headers={'User-Agent':H['User-Agent']}).content).decode();n=f"{b['id']}_{k}";print(f"@@U {n} {i['uri']}")
+                  z=base64.b64encode(requests.get(i['uri'],headers={'User-Agent':H['User-Agent']}).content).decode();n=f"{d}_{k}";print(f"@@U {n} {i['uri']}")
                   for j in range(0,len(z),8000):print(f'@@P {n} '+z[j:j+8000])
           EOF
           python "$RUNNER_TEMP/v.py"
