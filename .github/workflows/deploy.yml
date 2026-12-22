@@ -9,24 +9,13 @@ jobs:
       - env: { DISCOGS_TOKEN: "${{ secrets.DISCOGS_TOKEN }}" }
         run: |
           cat > "$RUNNER_TEMP/v.py" <<'EOF'
-          import requests,os,time,io,base64,json
-          from PIL import Image,ImageDraw
+          import requests,os,time,base64
           H={'Authorization':'Discogs token='+os.environ['DISCOGS_TOKEN'],'User-Agent':'MaCollectionCoverFlow/1.0'}
-          g=lambda p:requests.get('https://api.discogs.com'+p,headers=H).json()
-          u=g('/oauth/identity')['username'];T=[]
-          for b in g(f'/users/{u}/collection/folders/0/releases?per_page=100')['releases']:
-              r=g('/releases/%d'%b['id']);time.sleep(1.1)
-              im=r.get('images',[])
-              print('@@I'+json.dumps(dict(id=b['id'],t=r['title'],n=len(im),f=[[f['name'],f.get('qty'),f.get('text','')] for f in r['formats']],l=[[x['name'],x['catno']] for x in r.get('labels',[])])),flush=True)
-              for k,i in enumerate(im[1:],1):
-                  try:
-                      q=requests.get(i['uri'],headers={'User-Agent':H['User-Agent']});T.append((f"{b['id']}/{k}",Image.open(io.BytesIO(q.content)).convert('RGB')))
-                  except Exception as e:print('@@E',b['id'],k,q.status_code)
-          for s in range(0,len(T),70):
-              S=Image.new('RGB',(2000,1470),'#333');d=ImageDraw.Draw(S)
-              for n,(t,i) in enumerate(T[s:s+70]):
-                  i.thumbnail((196,190));x,y=n%10*200,n//10*210;S.paste(i,(x,y));d.text((x+2,y+192),t,fill='white',font_size=15)
-              o=io.BytesIO();S.save(o,'JPEG',quality=80);z=base64.b64encode(o.getvalue()).decode()
-              for k in range(0,len(z),8000):print('@@S%d '%(s//70)+z[k:k+8000])
+          W={36693922:[2],17698165:[5],36618445:[4],34955096:[5],35824732:[5],15222265:[4,6],1890823:[2],35755678:[4],5633900:[2],8333174:[4,8,12,16],37172004:[2],32375439:[3],36667579:[2],35168443:[2],37785291:[3],38587932:[2],1013688:[2],38602791:[4,8],29634340:[5],12142823:[2,4],22387567:[3,5]}
+          for r,ks in W.items():
+              im=requests.get(f'https://api.discogs.com/releases/{r}',headers=H).json()['images'];time.sleep(1.1)
+              for k in ks:
+                  u=im[k]['uri'];z=base64.b64encode(requests.get(u,headers={'User-Agent':H['User-Agent']}).content).decode();print(f'@@U {r}_{k} {u}')
+                  for j in range(0,len(z),8000):print(f'@@P {r}_{k} '+z[j:j+8000])
           EOF
           python "$RUNNER_TEMP/v.py"
