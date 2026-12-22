@@ -24,6 +24,7 @@
 
   .cover { position: absolute; left: 50%; top: calc(var(--cy) - var(--s) / 2);
            width: var(--s); height: var(--s); margin-left: calc(var(--s) / -2);
+           transform-origin: 50% 100%;   /* toutes les pochettes sont posées au même niveau */
            transform-style: preserve-3d; will-change: transform; }
   .face, .mirror { position: absolute; left: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1d; }
   .face { top: 0; }
@@ -128,7 +129,7 @@ const $ = id => document.getElementById(id);
 const flow = $('flow'), bar = $('bar');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const live = new Map();          // pochettes actuellement affichées
-let discs = [], size = 300, reach = 8;
+let discs = [], size = 300, wide = 800;
 let pos = 0, target = 0, speed = 0, spring = 0.011, shown = -1, raf = 0, last = 0;
 let opening = -1;                // disque dont la fiche s'ouvrira une fois centré
 
@@ -171,8 +172,18 @@ function makeCover(i) {
 }
 
 function draw() {
-  const from = Math.max(0, Math.floor(pos) - reach);
-  const to = Math.min(discs.length - 1, Math.ceil(pos) + reach);
+  if (!discs.length) return;
+  // position de chaque pochette, selon sa taille et celle du centre
+  const lo = Math.floor(limit(pos)), hi = Math.min(lo + 1, discs.length - 1), part = limit(pos) - lo;
+  const here = place[lo] + (place[hi] - place[lo]) * part + (pos - limit(pos)) * STEP;
+  const mid = discs[lo].scale + (discs[hi].scale - discs[lo].scale) * part;
+  const bend = d => { const n = clamp(d, -1, 1); return n * (1.5 - 0.5 * n * n); };   // rotation adoucie
+  const xOf = i => (place[i] - here
+    + bend(i - pos) * ((0.5 - STEP / 2) * mid + (GAP - 0.5 - STEP / 2) * discs[i].scale)) * size;
+  const edge = wide * 0.72 + size * 0.4;
+  let from = lo, to = hi;
+  while (from > 0 && xOf(from - 1) > -edge) from--;
+  while (to < discs.length - 1 && xOf(to + 1) < edge) to++;
   // les pochettes proches restent prêtes, cachées, pour ne rien recharger pendant le défilement
   for (const [i, el] of live) {
     if (i < from - 20 || i > to + 20) { el.remove(); live.delete(i); }
@@ -181,11 +192,9 @@ function draw() {
   for (let i = from; i <= to; i++) {
     let el = live.get(i);
     if (!el) live.set(i, el = makeCover(i));
-    const d = i - pos, n = clamp(d, -1, 1);
-    const c = n * (1.5 - 0.5 * n * n);            // rotation adoucie, sans à-coup
-    const x = (c * (GAP - STEP) + d * STEP) * size;
-    el.style.transform =
-      `translate3d(${x}px,0,${-Math.abs(c) * DEPTH * size}px) rotateY(${-c * ANGLE}deg)`;
+    const d = i - pos, c = bend(d);
+    el.style.transform = `translate3d(${xOf(i)}px,0,${-Math.abs(c) * DEPTH * size}px) ` +
+      `rotateY(${-c * ANGLE}deg) scale(${discs[i].scale})`;
     el.classList.toggle('right', d > 0);
     el.style.zIndex = 1000 - Math.round(Math.abs(d) * 10);
   }
@@ -232,8 +241,7 @@ function layout() {
   root.setProperty('--s', size + 'px');
   root.setProperty('--cy', Math.round(h * (h > w ? 0.42 : 0.40)) + 'px');
   root.setProperty('--t', Math.max(2, Math.round(size * THICK)) + 'px');
-  // les pochettes reculées paraissent plus petites : on en prévoit assez pour remplir la largeur
-  reach = clamp(Math.ceil((w / 2 / size * 1.5 - GAP) / STEP) + 3, 5, 24);
+  wide = w;
   draw();
 }
 
@@ -441,7 +449,7 @@ flow.addEventListener('pointerdown', e => {
 flow.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
   if (!drag.moved && Math.abs(e.clientX - drag.x0) < 6) return;
-  const by = -(e.clientX - drag.x) / (size * 0.32);
+  const by = -(e.clientX - drag.x) / (size * 0.32 * (discs[Math.round(limit(pos))]?.scale || 1));
   const dt = Math.max(1, e.timeStamp - drag.t);
   drag.moved = true;
   drag.v = drag.v * 0.6 + (by / dt) * 0.4;
@@ -508,18 +516,25 @@ async function checkUpdate() {
 document.addEventListener('visibilitychange', checkUpdate);
 addEventListener('pageshow', checkUpdate);
 
-// ---------- Ordre d'affichage : du plus grand au plus petit, puis les CD ----------
-function rank(d) {
+// ---------- Taille réelle et ordre : du plus grand au plus petit, puis les CD ----------
+// côté de la pochette en centimètres, dans l'ordre d'affichage
+const FORMATS = { p12: 31.5, p10: 26, p7: 18, autre: 12.5, cd: 12.5 };
+function formatOf(d) {
   const list = d.formats || [], vinyl = list.filter(f => /vinyl|lathe|acetate|shellac/i.test(f.name));
-  if (vinyl.length) {
-    const desc = vinyl.flatMap(f => f.desc || []);
-    if (desc.includes('7"')) return 3;
-    if (desc.includes('10"')) return 2;
-    if (desc.includes('LP') || !desc.includes('12"')) return 0;   // 33 tours
-    return 1;                                                     // maxi 12 pouces
-  }
-  if (list.some(f => /flexi/i.test(f.name))) return 4;
-  return list.some(f => /cd|dvd|blu-?ray/i.test(f.name)) ? 6 : 5; // 5 : cassettes, fichiers…
+  const desc = vinyl.flatMap(f => f.desc || []);
+  if (desc.includes('7"')) return 'p7';
+  if (desc.includes('10"')) return 'p10';
+  if (vinyl.length || !list.length) return 'p12';
+  if (list.some(f => /flexi/i.test(f.name))) return 'p7';
+  return list.some(f => /cd|dvd|blu-?ray/i.test(f.name)) ? 'cd' : 'autre';
+}
+let place = [];                  // position de chaque disque le long de l'étagère
+function arrange() {
+  const order = Object.keys(FORMATS);
+  for (const d of discs) { d.format = formatOf(d); d.scale = FORMATS[d.format] / FORMATS.p12; }
+  discs.sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format));   // sinon, ordre par artiste
+  place = [];
+  discs.forEach((d, i) => place.push(i ? place[i - 1] + STEP * (discs[i - 1].scale + d.scale) / 2 : 0));
 }
 
 // ---------- Chargement ----------
@@ -533,12 +548,12 @@ function demo() {
     const r = await fetch('collection.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     discs = await r.json();
-    discs.sort((a, b) => rank(a) - rank(b));   // à format égal, l'ordre par artiste est conservé
     if (!discs.length) $('note').textContent = 'Ta collection Discogs est vide.';
   } catch {
     discs = demo();
     $('note').textContent = 'Démo : la collection Discogs n’est pas encore chargée.';
   }
+  arrange();
   bar.max = Math.max(0, discs.length - 1);
   bar.hidden = discs.length < 2;
   pos = target = 0;                // on ouvre sur le premier 33 tours
