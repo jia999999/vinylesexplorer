@@ -508,6 +508,20 @@ async function checkUpdate() {
 document.addEventListener('visibilitychange', checkUpdate);
 addEventListener('pageshow', checkUpdate);
 
+// ---------- Ordre d'affichage : du plus grand au plus petit, puis les CD ----------
+function rank(d) {
+  const list = d.formats || [], vinyl = list.filter(f => /vinyl|lathe|acetate|shellac/i.test(f.name));
+  if (vinyl.length) {
+    const desc = vinyl.flatMap(f => f.desc || []);
+    if (desc.includes('7"')) return 3;
+    if (desc.includes('10"')) return 2;
+    if (desc.includes('LP') || !desc.includes('12"')) return 0;   // 33 tours
+    return 1;                                                     // maxi 12 pouces
+  }
+  if (list.some(f => /flexi/i.test(f.name))) return 4;
+  return list.some(f => /cd|dvd|blu-?ray/i.test(f.name)) ? 6 : 5; // 5 : cassettes, fichiers…
+}
+
 // ---------- Chargement ----------
 function demo() {
   const names = ['Aurore', 'Bitume', 'Cascade', 'Dérive', 'Écho', 'Falaise', 'Givre', 'Horizon',
@@ -519,6 +533,7 @@ function demo() {
     const r = await fetch('collection.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     discs = await r.json();
+    discs.sort((a, b) => rank(a) - rank(b));   // à format égal, l'ordre par artiste est conservé
     if (!discs.length) $('note').textContent = 'Ta collection Discogs est vide.';
   } catch {
     discs = demo();
@@ -526,7 +541,7 @@ function demo() {
   }
   bar.max = Math.max(0, discs.length - 1);
   bar.hidden = discs.length < 2;
-  pos = target = Math.min(discs.length ? discs.length - 1 : 0, 8);
+  pos = target = 0;                // on ouvre sur le premier 33 tours
   layout();
 })();
 </script>
