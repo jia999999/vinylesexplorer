@@ -134,7 +134,6 @@
              text-shadow: 0 1px 2px rgba(0,0,0,.6); }
   .hub .up { bottom: 59%; max-height: 30%; } .hub .down { top: 60%; }
   .hub b { display: block; }
-  .clamp { position: absolute; border-radius: 50%; background: rgba(120,126,134,.55); box-shadow: 0 0 0 1px rgba(255,255,255,.5), inset 0 0 0 1px rgba(255,255,255,.25); }
   .hole { position: absolute; border-radius: 50%; background: #0f0f0f; box-shadow: inset 0 1px 2px #000, 0 0 0 1px rgba(255,255,255,.12); }
   @media (orientation: landscape) {
     #card { --d: min(38vw, 74vh, 520px); flex-direction: row; align-items: center; gap: 4vw;
@@ -351,6 +350,90 @@ function readDisc(d) {
   return { colors: ['#0a0a0b'], clear: false, look: '' };
 }
 
+// CD : les pistes décomposent la lumière en faisceaux arc-en-ciel, du centre vers le bord.
+// Dimensions réelles, en fraction du rayon (60 mm).
+function paintCD(g, h, N, rnd, seed, printed) {
+  const R = N / 2, HOLE = .125, HUB = .3, DATA = .385, RIM = .968, END = .84 + rnd() * .08;
+  const img = g.createImageData(N, N), px = img.data, out = h.createImageData(N, N), lx = out.data;
+  // couleur visible d'une longueur d'onde (nm), préparée à l'avance
+  const tint = Array.from({ length: 401 }, (_, i) => {
+    const w = 360 + i, b = (c, s) => Math.exp(-(((w - c) / s) ** 2));
+    return [1.05 * b(618, 52) + .14 * b(420, 22), .95 * b(548, 50), 1.05 * b(462, 36)];
+  });
+  const col = [0, 0, 0];
+  // faisceau : [angle, largeur, couleur près du centre, couleur au bord (nm), dérive selon l'angle, force]
+  const rainbow = (a, r, L) => {
+    col[0] = col[1] = col[2] = 0;
+    const k = (r - DATA) / (RIM - DATA);
+    for (const [c, width, w0, w1, drift, force] of L) {
+      let d = a - c;
+      d -= Math.round(d / 6.28319) * 6.28319;
+      const u = d / width;
+      if (u > 2.3 || u < -2.3) continue;
+      const v = tint[Math.max(0, Math.min(400, Math.round(w0 + (w1 - w0) * k + drift * u) - 360))], f = Math.exp(-u * u) * force;
+      const grey = (v[0] + v[1] + v[2]) * .15;      // teintes douces, comme sur un vrai disque
+      col[0] += (v[0] * .62 + grey) * f; col[1] += (v[1] * .6 + grey) * f; col[2] += (v[2] * .66 + grey) * f;
+    }
+  };
+  const lamps = [[-.68, .27, 455, 655, 52, 1], [2.47, .25, 640, 470, -48, .9], [-1.72, .13, 480, 640, 34, .55], [.4, .12, 650, 480, 30, .55], [1.36, .16, 450, 620, -36, .5], [-2.72, .13, 630, 455, 30, .5]];
+  const z = rnd() * 6, own = [[z, .14, 470, 640, 40, .5], [z + 2.2, .09, 630, 480, -30, .5], [z + 4, .18, 450, 610, 40, .4]];   // tournent avec le disque
+  const rings = Float32Array.from({ length: Math.ceil(R) + 2 }, () => rnd() - .5);
+  const wedge = (a, c, w) => { let d = Math.abs(a - c) % (2 * Math.PI); if (d > Math.PI) d = 2 * Math.PI - d; return Math.exp(-((d / w) ** 2)); };
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+    const x = (X + .5 - R) / R, y = (Y + .5 - R) / R, r = Math.hypot(x, y);
+    if (r > 1 || r < HOLE) continue;
+    const i = (Y * N + X) * 4, edge = Math.min(1, (1 - r) * R, (r - HOLE) * R), a = Math.atan2(y, x);
+    // reflets blancs de la pièce, étirés du centre vers le bord ; le reste reflète l'obscurité
+    const white = .75 * wedge(a, -.72, .2) + .5 * wedge(a, 2.42, .24) + .32 * wedge(a, -1.75, .1) + .28 * wedge(a, .45, .09) + .22 * wedge(a, 1.35, .13) + .2 * wedge(a, -2.75, .12);
+    if (printed) {               // face imprimée (photo) : seulement un léger brillant
+      lx[i] = lx[i + 1] = lx[i + 2] = 255; lx[i + 3] = white * .2 * 255 * edge;
+      continue;
+    }
+    if (r < HUB || r > RIM) {    // plastique transparent, avec ses anneaux moulés
+      const lip = Math.exp(-(((r - .275) / .006) ** 2)) + .7 * Math.exp(-(((r - .25) / .004) ** 2)) + .8 * Math.exp(-(((r - .137) / .006) ** 2)) + (r > RIM ? .9 * Math.exp(-(((r - .992) / .006) ** 2)) : 0);
+      px[i] = 150; px[i + 1] = 158; px[i + 2] = 168; px[i + 3] = (.2 + .3 * lip) * 255 * edge;
+      lx[i] = lx[i + 1] = lx[i + 2] = 255; lx[i + 3] = Math.min(1, white * (.22 + .6 * lip) + .1 * lip) * 255 * edge;
+      continue;
+    }
+    const data = r > DATA, full = r < END, line = rings[r * R | 0];
+    // métal : miroir au centre, plus mat sur les pistes, plus clair après la fin des données
+    let m = data ? (full ? 164 : 180) : 190;
+    m += line * (data ? 7 : 2) + 5 * Math.cos(2 * a + z) + (Math.random() - .5) * 5;
+    m -= 34 * (Math.exp(-(((r - DATA) / .003) ** 2)) + .7 * Math.exp(-(((r - END) / .0022) ** 2)) + Math.exp(-(((r - HUB) / .004) ** 2)));
+    col[0] = col[1] = col[2] = 0;
+    if (data) rainbow(a, r, own);
+    const f = full ? 1 : .6;
+    const soft = Math.max(.25, Math.min(1, (RIM - r) * R + .3, (r - HUB) * R + .3));   // lisse la limite du métal
+    // la couleur remplace une partie de l'argent, au lieu de le délaver
+    const pull = 1 - .45 * Math.min(1, Math.max(col[0], col[1], col[2]));
+    px[i] = m * pull + col[0] * 110 * f; px[i + 1] = (m + 3) * pull + col[1] * 105 * f; px[i + 2] = (m + 8) * pull + col[2] * 118 * f; px[i + 3] = 255 * soft;
+    if (data) rainbow(a, r, lamps); else col[0] = col[1] = col[2] = 0;
+    const s = white * (data ? .55 : .8), A = col[0] * f + s, B = col[1] * f + s, C = col[2] * f + s, top = Math.max(A, B, C);
+    // la couche fixe éclaire, ou assombrit là où rien ne se reflète
+    const lit = Math.min(1, top * .86), dim = Math.max(0, .24 - top * .7) * (1 - lit), sum = lit + dim || 1;
+    lx[i] = 255 * A / (top || 1) * lit / sum; lx[i + 1] = 255 * B / (top || 1) * lit / sum; lx[i + 2] = 255 * C / (top || 1) * lit / sum;
+    lx[i + 3] = sum * 255 * soft;
+  }
+  g.putImageData(img, 0, 0);
+  h.putImageData(out, 0, 0);
+  if (printed) return;
+  // code gravé dans la zone miroir, et micro-rayures : ils tournent avec le disque
+  g.save(); g.translate(R, R);
+  g.fillStyle = 'rgba(40,44,52,.62)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `${R * .032}px ui-monospace, Menlo, Consolas, monospace`;
+  const code = (seed.normalize('NFD').replace(/[^\x20-\x7e]/g, '').toUpperCase().trim().slice(0, 26) + '  *  01  *  ').split('');
+  let q = z;
+  for (const c of code) { g.save(); g.rotate(q); g.fillText(c, 0, -R * .343); g.restore(); q += .062; }
+  for (let k = 0; k < 44; k++) { const w = .005 + rnd() * .013; q += w + .008; g.beginPath(); g.arc(0, 0, R * .343, q, q + w); g.lineWidth = R * .03; g.strokeStyle = 'rgba(40,44,52,.6)'; g.stroke(); }
+  for (let k = 0; k < 26; k++) {
+    g.save(); g.rotate(rnd() * 6.283); g.beginPath();
+    const r0 = R * (.42 + rnd() * .5), len = R * (.05 + rnd() * .2);
+    g.moveTo(r0, 0); g.quadraticCurveTo(r0 + (rnd() - .5) * R * .08, len / 2, Math.min(R * .95, r0 + (rnd() - .5) * R * .12), len);
+    g.lineWidth = Math.max(.6, N / 1100); g.strokeStyle = `rgba(255,255,255,${.06 + rnd() * .16})`; g.stroke(); g.restore();
+  }
+  g.restore();
+}
+
 // Dessine deux couches : la matière (elle tourne) et la lumière (elle ne bouge pas).
 // « parts » : durée relative de chaque morceau de la face A, pour placer les séparations.
 function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
@@ -361,19 +444,7 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   g.beginPath(); g.arc(R, R, R - 1, 0, 7); g.clip();
 
-  if (info.cd) {
-    const shine = (c, a, stops) => {
-      const q = c.createConicGradient(a, R, R);
-      stops.forEach(([p, v]) => q.addColorStop(p, v));
-      c.fillStyle = q; c.beginPath(); c.arc(R, R, R - 1, 0, 7); c.fill();
-    };
-    g.fillStyle = '#c4c8ce'; g.fillRect(0, 0, N, N);
-    shine(g, -1.15, [[0, '#ffffff00'], [.06, '#8fd3ff88'], [.1, '#a6f0b588'], [.14, '#fff3a088'], [.18, '#ffb0c888'], [.24, '#ffffff00'],
-      [.5, '#ffffff00'], [.56, '#ffb0c888'], [.6, '#fff3a088'], [.64, '#a6f0b588'], [.68, '#8fd3ff88'], [.74, '#ffffff00'], [1, '#ffffff00']]);
-    g.lineWidth = N / 130; g.strokeStyle = '#eef1f588'; g.beginPath(); g.arc(R, R, R * .99, 0, 7); g.stroke();
-    shine(h, -1.2, [[0, '#ffffff00'], [.08, '#ffffff38'], [.17, '#ffffff00'], [.5, '#ffffff00'], [.58, '#ffffff28'], [.67, '#ffffff00'], [1, '#ffffff00']]);
-    return;
-  }
+  if (info.cd) { paintCD(g, h, N, rnd, seed, info.print); return; }
 
   // ----- pigment -----
   const cs = info.colors.length ? info.colors : ['#dfe7ea'], bare = !info.colors.length;
@@ -531,7 +602,7 @@ function drawDisc(d, info) {
   const list = (tracks[d.id]?.list || []).filter(t => !t.h && /^A/i.test(t.p));
   const parts = list.map(t => { const [m, s] = t.d.split(':').map(Number); return m * 60 + s || 200; });
   const N = clamp(Math.round(disc.clientWidth * (devicePixelRatio || 1)), 500, 1100);
-  paintDisc(wax, light, info, d.title, parts.length ? parts : [4, 5, 4, 3, 5], N);
+  paintDisc(wax, light, info, d.title, parts.length ? parts : [4, 5, 4, 3, 5], info.cd ? Math.min(N, 800) : N);
 }
 const card = $('card'), sleeve = $('sleeve'), disc = $('disc'), wax = $('wax'), light = $('light');
 const EASE = 'cubic-bezier(.22,.8,.2,1)';
@@ -631,7 +702,7 @@ function discsOf(d) {
     const mine = songs.filter(t => { const s = side(t); return s[0] === kind && s[1] === i + 1; });
     const letters = [...new Set(mine.map(t => t.p.match(/[A-Z]/i)?.[0].toUpperCase()).filter(Boolean))];
     const first = mine.filter(t => t.p.toUpperCase().includes(letters[0]));
-    return { kind, n: i + 1, info: kind === 'CD' ? { cd: true } : readDisc({ formats: [f] }), letters,
+    return { kind, n: i + 1, info: kind === 'CD' ? { cd: true, ...(more.labels?.['C' + (i + 1)] && { print: true }) } : readDisc({ formats: [f] }), letters,
              parts: (first.length ? first : mine).map(t => { const [m, s] = t.d.split(':').map(Number); return m * 60 + s || 200; }),
              fast: (f.desc || []).includes('45 RPM'), photo: more.labels?.[(kind === 'CD' ? 'C' : 'V') + (i + 1)], by: more.by || [] };
   };
@@ -666,7 +737,6 @@ function addHub(turn, d, x, size) {
     } else drawn();
     turn.append(hub);
   }
-  if (cd && !p) turn.append(round('clamp', .29));
   turn.append(round('hole', hole));
 }
 const spinFor = x => ({ duration: x.fast ? 1850 : 2500, iterations: Infinity });
@@ -722,7 +792,7 @@ async function openDiscs() {
     const plate = document.createElement('div'), turn = document.createElement('div');
     const a = document.createElement('canvas'), b = document.createElement('canvas');
     plate.className = 'plate'; turn.className = 'turn';
-    paintDisc(a, b, x.info, d.title + (i === lead ? '' : i), x.parts.length ? x.parts : [4, 5, 4, 3, 5], N, x.kind === 'CD' ? .37 : (FACE[d.format] || .333) + .045);
+    paintDisc(a, b, x.info, d.title + (i === lead ? '' : i), x.parts.length ? x.parts : [4, 5, 4, 3, 5], x.kind === 'CD' ? Math.min(N, 900) : N, x.kind === 'CD' ? .37 : (FACE[d.format] || .333) + .045);
     turn.append(a);
     addHub(turn, d, x, size);
     plate.append(turn, b);
