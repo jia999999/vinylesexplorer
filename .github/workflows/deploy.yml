@@ -11,7 +11,7 @@ jobs:
           cat > "$RUNNER_TEMP/v.py" <<'EOF'
           import requests,os,time,base64
           H={'Authorization':'Discogs token='+os.environ['DISCOGS_TOKEN'],'User-Agent':'MaCollectionCoverFlow/1.0'}
-          W={36693922:[2],17698165:[5],36618445:[4],34955096:[5],35824732:[5],15222265:[4,6],1890823:[2],35755678:[4],5633900:[2],8333174:[4,8,12,16],37172004:[2],32375439:[3],36667579:[2],35168443:[2],37785291:[3],38587932:[2],1013688:[2],38602791:[4,8],29634340:[5],12142823:[2,4],22387567:[3,5]}
+          W={36618445:[5]}
           for r,ks in W.items():
               im=requests.get(f'https://api.discogs.com/releases/{r}',headers=H).json()['images'];time.sleep(1.1)
               for k in ks:
