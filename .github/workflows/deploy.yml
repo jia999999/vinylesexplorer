@@ -73,9 +73,8 @@ jobs:
             const data = await get(`/users/${user}/collection/folders/0/releases?per_page=100&page=${page}`);
             pages = data.pagination.pages;
             for (const { basic_information: b } of data.releases) {
-              discs.push({ title: b.title, artist: artists(b.artists), year: b.year || 0,
+              discs.push({ id: b.id, title: b.title, artist: artists(b.artists), year: b.year || 0,
                            cover: b.cover_image || b.thumb || '',
-                           tags: [...new Set([...(b.genres || []), ...(b.styles || [])])],
                            formats: (b.formats || []).map(f => ({ name: f.name || '', text: f.text || '',
                                                                   desc: f.descriptions || [] })) });
             }
@@ -88,6 +87,36 @@ jobs:
                             || a.year - b.year || a.title.localeCompare(b.title, 'fr'));
           await writeFile('_site/collection.json', JSON.stringify(discs));
           console.log(`${discs.length} disques enregistrés.`);
+
+          // Titres de chaque disque. Ceux déjà publiés sont repris, et relus une fois par mois.
+          const [owner, repo] = (process.env.GITHUB_REPOSITORY || '/').split('/');
+          const site = process.env.SITE || `https://${owner}.github.io/${repo}`;
+          let known = {};
+          try {
+            const r = await fetch(`${site}/tracks.json?t=${Date.now()}`);
+            if (r.ok) known = await r.json();
+          } catch {}
+          const line = t => ({ p: t.position || '', t: t.title || '', d: t.duration || '',
+                               a: t.artists ? artists(t.artists) : '', h: t.type_ === 'heading' ? 1 : 0 });
+          const tracks = {}, today = Math.floor(Date.now() / 864e5);
+          for (const { id, title } of discs) {
+            if (tracks[id]) continue;
+            if (known[id] && today - known[id].day < 30) { tracks[id] = known[id]; continue; }
+            try {
+              const r = await get(`/releases/${id}`);
+              // une « suite » (index) est remplacée par ses morceaux quand ils ont leur propre position
+              const list = (r.tracklist || []).flatMap(t =>
+                t.type_ === 'index' && !t.position && t.sub_tracks?.length
+                  ? [{ ...line(t), h: 1 }, ...t.sub_tracks.map(line)] : [line(t)]);
+              tracks[id] = { day: today, list };
+            } catch (e) {
+              console.log(`Titres indisponibles pour « ${title} » : ${e.message}`);
+              if (known[id]) tracks[id] = known[id];
+            }
+            await wait(1100);
+          }
+          await writeFile('_site/tracks.json', JSON.stringify(tracks));
+          console.log(`Titres enregistrés pour ${Object.keys(tracks).length} disques.`);
           EOF
           node "$RUNNER_TEMP/collection.mjs"
 
