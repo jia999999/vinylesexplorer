@@ -403,6 +403,8 @@ function showTracks(d) {
     g.rows.push(...waiting, t);
     waiting = [];
   }
+  // vinyles dans l'ordre, puis les CD
+  groups.sort((a, b) => (a.key[0] === 'CD') - (b.key[0] === 'CD') || a.key[1] - b.key[1]);
   const out = [];
   for (const { key: [kind, n], rows } of groups) {
     const alone = groups.filter(g => g.key[0] === kind).length < 2;
