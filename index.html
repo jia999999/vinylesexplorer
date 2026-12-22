@@ -771,6 +771,7 @@ async function closeDiscs() {
   disc.style.visibility = sleeve.style.visibility = '';
   stage.hidden = true;
   stage.replaceChildren();       // libère la mémoire des dessins
+  stage.getAnimations().forEach(a => a.cancel());   // sinon le fond resterait transparent la fois suivante
   moving = false;
 }
 // à la souris, la molette fait défiler la ligne
