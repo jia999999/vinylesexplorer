@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>Mes vinyles</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; }
+  body { color: #fff; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+         -webkit-user-select: none; user-select: none; }
+
+  /* --s : taille d'une pochette, calculée en JavaScript */
+  #flow { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab;
+          perspective: calc(var(--s) * 2.4); perspective-origin: 50% var(--cy); outline: none; }
+  #flow.drag { cursor: grabbing; }
+
+  .cover { position: absolute; left: 50%; top: calc(var(--cy) - var(--s) / 2);
+           width: var(--s); height: var(--s); margin-left: calc(var(--s) / -2);
+           will-change: transform; }
+  .face, .mirror { position: absolute; left: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1d; }
+  .face { top: 0; }
+  .mirror { top: 100%; transform: scaleY(-1); }
+  /* le reflet s'éteint vers le bas (dégradé inversé car l'élément est retourné) */
+  .mirror::after { content: ""; position: absolute; inset: -1px;
+                   background: linear-gradient(to top, rgba(0,0,0,.62), #000 55%); }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+               pointer-events: none; -webkit-user-drag: none; }
+  .blank { position: absolute; inset: 0; padding: 9%; display: flex; flex-direction: column;
+           justify-content: flex-end; gap: .25em; font-size: calc(var(--s) * .075); line-height: 1.15;
+           overflow-wrap: anywhere; }
+  .blank span { opacity: .7; font-size: .75em; }
+
+  #info { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 44px);
+          padding: 0 24px; text-align: center; pointer-events: none; z-index: 2;
+          text-shadow: 0 1px 4px #000; }
+  #info p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+  #title { font-size: 17px; font-weight: 700; }
+  #artist { font-size: 15px; color: #b4b4b8; }
+
+  #bar { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 10px); z-index: 3;
+         width: min(420px, 70vw); height: 28px; transform: translateX(-50%);
+         -webkit-appearance: none; appearance: none; background: none; cursor: pointer; }
+  #bar::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #333336; }
+  #bar::-moz-range-track { height: 6px; border-radius: 3px; background: #333336; }
+  #bar::-webkit-slider-thumb { -webkit-appearance: none; width: 44px; height: 14px; margin-top: -4px;
+         border-radius: 7px; background: #a9a9ae; }
+  #bar::-moz-range-thumb { width: 44px; height: 14px; border: 0; border-radius: 7px; background: #a9a9ae; }
+  #flow:focus-visible, #bar:focus-visible { outline: 2px solid #6ea8ff; outline-offset: -2px; }
+
+  #note { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 0; right: 0; z-index: 3;
+          padding: 0 16px; text-align: center; font-size: 13px; color: #b4b4b8; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="flow" tabindex="0" role="group" aria-label="Collection de disques, flèches gauche et droite pour parcourir"></div>
+<div id="info" aria-live="polite"><p id="title"></p><p id="artist"></p></div>
+<input id="bar" type="range" min="0" value="0" step="1" aria-label="Position dans la collection">
+<p id="note"></p>
+
+<script>
+// ---------- Réglages faciles à modifier ----------
+const ANGLE  = 68;    // inclinaison des pochettes sur les côtés, en degrés
+const GAP    = 0.68;  // distance entre la pochette centrale et ses voisines
+const STEP   = 0.24;  // distance entre deux pochettes sur les côtés
+const DEPTH  = 0.55;  // recul des pochettes sur les côtés
+// -------------------------------------------------
+
+const $ = id => document.getElementById(id);
+const flow = $('flow'), bar = $('bar');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const live = new Map();          // pochettes actuellement affichées
+let discs = [], size = 300, reach = 8;
+let pos = 0, target = 0, shown = -1, raf = 0, last = 0;
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const limit = v => clamp(v, 0, Math.max(0, discs.length - 1));
+
+function blank(d) {
+  const el = document.createElement('div');
+  let h = 0;
+  for (const c of d.artist + d.title) h = (h * 31 + c.charCodeAt(0)) % 360;
+  el.className = 'blank';
+  el.style.background = `linear-gradient(150deg, hsl(${h} 45% 42%), hsl(${(h + 50) % 360} 50% 20%))`;
+  const t = document.createElement('b'), a = document.createElement('span');
+  t.textContent = d.title; a.textContent = d.artist;
+  el.append(t, a);
+  return el;
+}
+
+function makeCover(i) {
+  const d = discs[i], el = document.createElement('div');
+  el.className = 'cover';
+  el.dataset.i = i;
+  for (const cls of ['face', 'mirror']) {
+    const side = document.createElement('div');
+    side.className = cls;
+    side.append(blank(d));       // visible si l'image manque ou charge encore
+    if (d.cover) {
+      const img = new Image();
+      img.alt = '';
+      img.draggable = false;
+      img.onerror = () => img.remove();
+      img.src = d.cover;
+      side.append(img);
+    }
+    el.append(side);
+  }
+  flow.append(el);
+  return el;
+}
+
+function draw() {
+  const from = Math.max(0, Math.floor(pos) - reach);
+  const to = Math.min(discs.length - 1, Math.ceil(pos) + reach);
+  for (const [i, el] of live) if (i < from || i > to) { el.remove(); live.delete(i); }
+  for (let i = from; i <= to; i++) {
+    let el = live.get(i);
+    if (!el) live.set(i, el = makeCover(i));
+    const d = i - pos, c = clamp(d, -1, 1);
+    const x = (c * GAP + (d - c) * STEP) * size;
+    el.style.transform =
+      `translate3d(${x}px,0,${-Math.abs(c) * DEPTH * size}px) rotateY(${-c * ANGLE}deg)`;
+    el.style.zIndex = 1000 - Math.round(Math.abs(d) * 10);
+  }
+  const now = Math.round(limit(pos));
+  if (now !== shown && discs[now]) {
+    shown = now;
+    $('title').textContent = discs[now].title;
+    $('artist').textContent = discs[now].artist;
+    bar.value = now;
+    bar.setAttribute('aria-valuetext', `${discs[now].artist}, ${discs[now].title}`);
+  }
+}
+
+function tick(t) {
+  const dt = Math.min(50, t - last);
+  last = t;
+  pos += (target - pos) * (1 - Math.exp(-dt / 110));
+  if (Math.abs(target - pos) < 0.001) pos = target;
+  draw();
+  raf = pos === target ? 0 : requestAnimationFrame(tick);
+}
+function go(v) {
+  target = limit(v);
+  if (calm) { pos = target; draw(); return; }
+  if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+}
+function halt() { cancelAnimationFrame(raf); raf = 0; }
+
+function layout() {
+  const w = innerWidth, h = innerHeight;
+  size = Math.round(Math.min(h * 0.56, w * 0.58, 520));
+  const root = document.documentElement.style;
+  root.setProperty('--s', size + 'px');
+  root.setProperty('--cy', Math.round(h * (h > w ? 0.42 : 0.40)) + 'px');
+  // les pochettes reculées paraissent plus petites : on en prévoit assez pour remplir la largeur
+  reach = clamp(Math.ceil((w / 2 / size * 1.5 - GAP) / STEP) + 3, 5, 24);
+  draw();
+}
+
+// ---------- Doigt et souris ----------
+let drag = null;
+flow.addEventListener('pointerdown', e => {
+  if (drag || e.button) return;
+  halt();
+  drag = { id: e.pointerId, x0: e.clientX, x: e.clientX, t: e.timeStamp, v: 0, moved: false };
+  flow.setPointerCapture(e.pointerId);
+  flow.classList.add('drag');
+});
+flow.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.abs(e.clientX - drag.x0) < 6) return;
+  const by = -(e.clientX - drag.x) / (size * 0.32);
+  const dt = Math.max(1, e.timeStamp - drag.t);
+  drag.moved = true;
+  drag.v = drag.v * 0.6 + (by / dt) * 0.4;
+  drag.x = e.clientX; drag.t = e.timeStamp;
+  pos = clamp(pos + by, -0.4, discs.length - 0.6);
+  draw();
+});
+function drop(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  flow.classList.remove('drag');
+  if (d.moved) {
+    const v = e.timeStamp - d.t > 80 ? 0 : d.v;   // élan au lâcher
+    go(Math.round(pos + v * 260));
+  } else if (e.type === 'pointerup') {
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cover');
+    go(hit ? +hit.dataset.i : Math.round(pos));
+  } else go(Math.round(pos));
+}
+flow.addEventListener('pointerup', drop);
+flow.addEventListener('pointercancel', drop);
+
+// ---------- Molette, pavé tactile, clavier, curseur ----------
+let wheel = 0, wheelTimer = 0;
+flow.addEventListener('wheel', e => {
+  e.preventDefault();
+  const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  wheel += e.deltaMode ? raw * 30 : raw;
+  const n = Math.trunc(wheel / 50);
+  if (n) { wheel -= n * 50; go(Math.round(target) + n); }
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => wheel = 0, 200);
+}, { passive: false });
+
+addEventListener('keydown', e => {
+  if (e.target === bar || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = Math.round(target);
+  const to = { ArrowLeft: t - 1, ArrowRight: t + 1, PageUp: t - 10, PageDown: t + 10,
+               Home: 0, End: discs.length - 1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); go(to); }
+});
+bar.addEventListener('input', () => go(+bar.value));
+addEventListener('resize', layout);
+
+// ---------- Chargement ----------
+function demo() {
+  const names = ['Aurore', 'Bitume', 'Cascade', 'Dérive', 'Écho', 'Falaise', 'Givre', 'Horizon',
+                 'Indigo', 'Jachère', 'Kiosque', 'Lagune', 'Mirage', 'Nocturne', 'Orage', 'Phare'];
+  return names.map((n, i) => ({ title: n, artist: 'Artiste exemple ' + (i + 1), cover: '' }));
+}
+(async () => {
+  try {
+    const r = await fetch('collection.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    discs = await r.json();
+    if (!discs.length) $('note').textContent = 'Ta collection Discogs est vide.';
+  } catch {
+    discs = demo();
+    $('note').textContent = 'Démo : la collection Discogs n’est pas encore chargée.';
+  }
+  bar.max = Math.max(0, discs.length - 1);
+  bar.hidden = discs.length < 2;
+  pos = target = Math.min(discs.length ? discs.length - 1 : 0, 5);
+  layout();
+})();
+</script>
+</body>
+</html>
