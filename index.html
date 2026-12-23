@@ -81,12 +81,12 @@
   #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
   #art.postcard { width: calc(var(--d) * var(--r)); cursor: pointer; }
   #art.postcard #sleeve { width: 100%; }
-  #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; }
+  #disc { position: absolute; left: 27%; left: calc(var(--d) * .27); top: 2.75%; height: 94.5%; aspect-ratio: 1; will-change: transform; }
   #wax { display: block; width: 100%; height: 100%; transform-origin: 50.3% 50%;   /* trou à peine décentré : le disque ondule */ will-change: transform; }
   /* lumière : elle reste en place pendant que le disque tourne dessous */
   #light { position: absolute; inset: 0; width: 100%; height: 100%; }
   #sleeve { position: absolute; left: 0; top: 0; width: var(--d); height: var(--d); overflow: hidden;
-            background: #1b1b1d; transform-origin: 0 0; box-shadow: 3px 0 16px rgba(0,0,0,.6); --s: var(--d); }
+            background: #1b1b1d; transform-origin: 0 0; will-change: transform; box-shadow: 3px 0 16px rgba(0,0,0,.6); --s: var(--d); }
   #sleeve img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   #text { min-width: 0; cursor: auto; }
   #card, #text { scrollbar-width: thin; scrollbar-color: #48484a transparent; }
@@ -122,15 +122,15 @@
            overflow: auto hidden; overscroll-behavior: contain; scrollbar-width: none; cursor: zoom-out; }
   #discs::-webkit-scrollbar { display: none; }
   #discs[hidden] { display: none; }
-  .jacket { position: relative; z-index: 20; flex: none; width: var(--j); height: var(--j); margin-left: auto; overflow: hidden;
+  .jacket { position: relative; z-index: 20; flex: none; width: var(--j); height: var(--j); margin-left: auto; overflow: hidden; will-change: transform;
             background: #1b1b1d; box-shadow: 3px 0 16px rgba(0,0,0,.6); --s: var(--j); }
   .jacket img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .vinyl { position: relative; flex: none; width: var(--v); }
   .vinyl:last-child { margin-right: auto; }
   /* garde une marge à droite quand la ligne défile */
   #discs.long .vinyl:last-child { border-right: var(--pad) solid transparent; box-sizing: content-box; }
-  .plate { position: relative; width: var(--v); height: var(--v); }
-  .turn { position: absolute; inset: 0; will-change: transform; }
+  .plate { position: relative; width: var(--v); height: var(--v); will-change: transform; }
+  .roll, .turn { position: absolute; inset: 0; will-change: transform; }
   .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .vinyl p { position: absolute; top: 100%; left: 0; width: var(--v); padding-top: 10px; text-align: center; white-space: nowrap; font-size: 14px; color: #98989f; }
   .hub { position: absolute; border-radius: 50%; overflow: hidden; background: #1b1b1d; color: #fff; }
@@ -493,8 +493,9 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
       g.beginPath(); g.ellipse(R + Math.cos(a) * r, R + Math.sin(a) * r, w * (1 + rnd() * 3), w * .7, a, 0, 7); g.fill();
     }
   } else if (info.look === 'marble') {
-    const m = document.createElement('canvas'), M = 110, q = m.getContext('2d');   // petit puis agrandi : flou naturel
-    m.width = m.height = M; q.lineCap = 'round';
+    const M = 110, m = typeof document === 'undefined' ? new OffscreenCanvas(M, M) : document.createElement('canvas');
+    m.width = m.height = M;                         // petit puis agrandi : flou naturel
+    const q = m.getContext('2d'); q.lineCap = 'round';
     for (let i = 0; i < 90; i++) {
       let a = rnd() * 6.283, r = M / 2 * (.3 + .7 * rnd());
       q.globalAlpha = (.25 + rnd() * .4) * (info.soft ? .36 : 1); q.strokeStyle = others[i % others.length]; q.lineWidth = 1 + rnd() * 4;
@@ -574,6 +575,33 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
   h.putImageData(out, 0, 0);
 }
 
+// Le dessin d'un disque est long : il se fait en arrière-plan, pour ne jamais couper une animation.
+const jobs = new Map();
+let painter = null, jobId = 0;
+try {
+  if (typeof OffscreenCanvas === 'function' && new OffscreenCanvas(1, 1).getContext('2d')) {
+    const code = `${mix}\n${paintCD}\n${paintDisc}
+      onmessage = ({ data: { id, args } }) => {
+        const a = new OffscreenCanvas(1, 1), b = new OffscreenCanvas(1, 1);
+        try { paintDisc(a, b, ...args); } catch { postMessage({ id }); return; }
+        const done = [a.transferToImageBitmap(), b.transferToImageBitmap()];
+        postMessage({ id, done }, done);
+      };`;
+    painter = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    painter.onmessage = ({ data: { id, done } }) => { jobs.get(id)?.(done); jobs.delete(id); };
+    painter.onerror = () => { painter = null; for (const end of jobs.values()) end(); jobs.clear(); };
+  }
+} catch { painter = null; }
+async function paint(wax, light, ...args) {
+  const done = painter && await new Promise(end => { jobs.set(++jobId, end); painter.postMessage({ id: jobId, args }); });
+  if (!done) { paintDisc(wax, light, ...args); return; }      // appareil trop ancien : dessin direct
+  [wax, light].forEach((c, i) => {
+    c.width = c.height = done[i].width;
+    c.getContext('2d').drawImage(done[i], 0, 0);
+    done[i].close();
+  });
+}
+
 // ---------- Titres, groupés par vinyle ----------
 let tracks = {};
 function sideOf(p) {             // « C2 » → 2e vinyle, « 1-05 » → 1er disque, « CD2-3 » → 2e CD
@@ -628,11 +656,33 @@ function drawDisc(d, info) {
   const list = (tracks[d.id]?.list || []).filter(t => !t.h && /^A/i.test(t.p));
   const parts = list.map(t => { const [m, s] = t.d.split(':').map(Number); return m * 60 + s || 200; });
   const N = clamp(Math.round(disc.clientWidth * (devicePixelRatio || 1)), 500, 1100);
-  paintDisc(wax, light, info, d.title, parts.length ? parts : [4, 5, 4, 3, 5], info.cd ? Math.min(N, 800) : N);
+  return paint(wax, light, info, d.title, parts.length ? parts : [4, 5, 4, 3, 5], info.cd ? Math.min(N, 800) : N);
 }
 const card = $('card'), sleeve = $('sleeve'), disc = $('disc'), wax = $('wax'), light = $('light');
 const EASE = 'cubic-bezier(.22,.8,.2,1)';
-let closing = false, openedAt = 0;
+let closing = false, openedAt = 0, ticket = 0;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+// Mouvement de ressort : départ en douceur, élan, puis arrêt amorti (z = 1 : sans dépassement).
+// Découpé en étapes simples, que l'iPhone sait animer sans passer par la page.
+function springy(z, frame) {
+  const n = 60, w = z < 1 ? 7 / z : 9, v = w * Math.sqrt(1 - z * z);
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n, e = Math.exp(-z * w * t);
+    return { transform: frame(i === n ? 1 : 1 - e * (z < 1 ? Math.cos(v * t) + z * w / v * Math.sin(v * t) : 1 + w * t)) };
+  });
+}
+const TUCKED = -.257;            // disque rangé dans la pochette, en fraction de sa largeur
+// le disque reste caché pendant le trajet de la pochette, puis glisse dehors quand elle arrive
+async function slideOut(d, drawn) {
+  const mine = ++ticket;
+  disc.style.visibility = 'hidden';
+  await Promise.all([drawn, pause(calm ? 0 : 350)]);
+  if (mine !== ticket) return;
+  disc.style.visibility = '';
+  if (!calm) await disc.animate(springy(.72, k => `translateX(${TUCKED * 100 * (1 - k)}%)`), { duration: 900 }).finished.catch(() => {});
+  if (mine === ticket) prepare(d);
+}
 
 function fromFlow() {            // place et taille de la pochette dans la roue, vues depuis la fiche
   const face = live.get(shown)?.querySelector('.face');
@@ -664,7 +714,7 @@ function openCard(i) {
   const info = d.card ? null : readDisc(d);
   disc.hidden = !info;
   card.hidden = false;
-  if (info) drawDisc(d, info);
+  if (info) slideOut(d, drawDisc(d, info));
   openedAt = performance.now();
   card.scrollTop = 0;
   for (const el of [flow, bar]) el.inert = true;
@@ -679,19 +729,21 @@ function openCard(i) {
   const fast = (d.formats || []).some(f => (f.desc || []).includes('45 RPM'));
   wax.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }],
     { duration: fast ? 1850 : 2500, iterations: Infinity });
-  // le disque reste caché pendant le trajet, puis glisse hors de la pochette
-  disc.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], { duration: 470 });
-  disc.animate([{ transform: 'translateX(-25.7%)' }, { transform: 'none' }],
-    { duration: 750, delay: 470, easing: EASE, fill: 'backwards' });
 }
 async function closeCard() {
   if (card.hidden || closing || moving) return;
   closing = true;
+  ticket++;
   if (!calm) {
     const o = { duration: 200, easing: 'ease-in', fill: 'forwards' };
     $('text').animate([{ opacity: 1 }, { opacity: 0 }], o);
     $('close').animate([{ opacity: 1 }, { opacity: 0 }], o);
-    await disc.animate([{ transform: 'none' }, { transform: 'translateX(-25.7%)' }], o).finished.catch(() => {});
+    if (!disc.hidden && disc.style.visibility !== 'hidden') {
+      const from = getComputedStyle(disc).transform;       // il rentre d'où il est, même en plein mouvement
+      disc.getAnimations().forEach(a => a.cancel());
+      disc.animate([{ transform: from }, { transform: `translateX(${TUCKED * 100}%)` }], { duration: 270, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+      await pause(235);          // la pochette repart juste avant la fin : un seul geste
+    }
     disc.style.visibility = 'hidden';
     const end = fromFlow(), p = { duration: 340, easing: EASE, fill: 'forwards' };
     card.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], p);
@@ -702,6 +754,7 @@ async function closeCard() {
   for (const el of [card, ...card.querySelectorAll('*')]) el.getAnimations().forEach(a => a.cancel());
   for (const el of [flow, bar]) el.inert = false;
   flow.focus({ preventScroll: true });
+  plates.clear();                // libère la mémoire des dessins
   closing = false;
 }
 // le toucher qui ouvre la fiche produit aussi un « clic » : on l'ignore
@@ -779,8 +832,8 @@ function addHub(turn, d, x, size) {
 const spinFor = x => ({ duration: x.fast ? 1850 : 2500, iterations: Infinity });
 const TURN = [{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }];
 
-function sizeDiscs() {           // pochette et disques à la même échelle, sur une ligne
-  const n = stage.querySelectorAll('.vinyl').length, wide = innerWidth > innerHeight, K = .945, gap = 22;
+function sizeDiscs(n = stage.querySelectorAll('.vinyl').length) {   // pochette et disques à la même échelle, sur une ligne
+  const wide = innerWidth > innerHeight, K = .945, gap = 22;
   const pad = wide ? 40 : 16, tall = Math.min(innerHeight - (wide ? 110 : 220), 760);
   const fit = (innerWidth - 2 * pad - n * gap) / (n + 1 / K);
   const least = wide ? Math.min(innerHeight * .5, 240) : innerWidth * .44;
@@ -794,20 +847,59 @@ function sizeDiscs() {           // pochette et disques à la même échelle, su
 }
 const flyFrom = (el, a) => {
   const b = el.getBoundingClientRect();
-  return `translate(${a.left + a.width / 2 - b.left - b.width / 2}px, ${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})`;
+  return [a.left + a.width / 2 - b.left - b.width / 2, a.top + a.height / 2 - b.top - b.height / 2, a.width / b.width];
 };
-const pause = ms => new Promise(r => setTimeout(r, ms));
+// k = 0 : à la place de départ ; k = 1 : à sa place
+const fly = ([x, y, s], k) => `translate(${x * (1 - k)}px, ${y * (1 - k)}px) scale(${s + (1 - s) * k})`;
+
+// Disques prêts à sortir, dessinés d'avance pendant qu'on regarde la fiche
+const plates = new Map();
+function plateOf(d, x, i, first, size) {
+  const N = clamp(Math.round(size * (devicePixelRatio || 1)), 400, 1100), key = JSON.stringify([d.id, i, first, size, N, x]);
+  if (!plates.has(key)) plates.set(key, (async () => {
+    const [plate, roll, turn] = ['plate', 'roll', 'turn'].map(c => { const e = document.createElement('div'); e.className = c; return e; });
+    const a = document.createElement('canvas'), b = document.createElement('canvas'), cd = x.kind === 'CD';
+    turn.append(a);
+    addHub(turn, d, x, size);
+    roll.append(turn);
+    plate.append(roll, b);
+    const photos = [...turn.querySelectorAll('img')].map(img => img.decode().catch(() => {}));
+    await Promise.all([
+      paint(a, b, x.info, d.title + (i === first ? '' : i), x.parts.length ? x.parts : [4, 5, 4, 3, 5], cd ? Math.min(N, 900) : N, cd ? .37 : (FACE[d.format] || .333) + .045),
+      Promise.race([Promise.all(photos), pause(400)]),      // réseau lent : l'étiquette arrivera ensuite
+    ]);
+    return plate;
+  })());
+  return plates.get(key);
+}
+function lineUp(d) {             // les disques, et le rang de celui qui dépasse déjà de la pochette
+  const list = discsOf(d), same = JSON.stringify(readDisc(d));
+  const first = Math.max(0, list.findIndex(x => JSON.stringify(x.info) === same));
+  return { list, first, order: [first, ...list.keys()].filter((v, k, all) => all.indexOf(v) === k) };
+}
+const FEW = 4;                   // au-delà, on ne garde pas les dessins en mémoire
+async function prepare(d) {
+  const { list, first, order } = lineUp(d);
+  if (!list.length || list.length > FEW) return;
+  for (const i of order) {
+    if (current !== d || card.hidden || closing || moving || !stage.hidden) return;
+    await plateOf(d, list[i], i, first, sizeDiscs(list.length));
+  }
+}
 
 async function openDiscs() {
   const d = current;
   if (!d || d.card || moving || closing) return;
-  const list = discsOf(d);
+  const { list, first, order } = lineUp(d);
   if (!list.length) return;
   moving = true;
-  const same = JSON.stringify(readDisc(d));
-  lead = Math.max(0, list.findIndex(x => JSON.stringify(x.info) === same));   // celui qui dépasse déjà de la pochette
-  disc.getAnimations().forEach(a => a.finish());
-  sleeve.getAnimations().forEach(a => a.finish());
+  lead = first;
+  const size = sizeDiscs(list.length), ready = order.map(i => plateOf(d, list[i], i, first, size));
+  await ready[0];
+  // on part de l'endroit exact où se trouvent la pochette et le disque, même en plein mouvement
+  const cover = sleeve.getBoundingClientRect(), from = disc.getBoundingClientRect();
+  if (disc.style.visibility === 'hidden') from.x += TUCKED * from.width;
+  ticket++;
   const jacket = document.createElement('div');
   jacket.className = 'jacket';
   jacket.append(...[...sleeve.childNodes].map(e => e.cloneNode(true)));
@@ -815,48 +907,39 @@ async function openDiscs() {
     const e = document.createElement('div');
     e.className = 'vinyl';
     e.style.zIndex = i === lead ? 15 : 14 - i;
-    e.style.visibility = 'hidden';
     return e;
   }));
-  stage.style.visibility = 'hidden';
   stage.style.backgroundColor = '#0f0f0f';
   stage.hidden = false;
   stage.scrollLeft = 0;
-  const size = sizeDiscs(), N = clamp(Math.round(size * (devicePixelRatio || 1)), 400, 1100);
-  const from = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), moves = [];
-  for (const i of [lead, ...list.keys()].filter((v, k, all) => all.indexOf(v) === k)) {
-    const x = list[i], el = stage.children[i + 1];
-    const plate = document.createElement('div'), turn = document.createElement('div');
-    const a = document.createElement('canvas'), b = document.createElement('canvas');
-    plate.className = 'plate'; turn.className = 'turn';
-    paintDisc(a, b, x.info, d.title + (i === lead ? '' : i), x.parts.length ? x.parts : [4, 5, 4, 3, 5], x.kind === 'CD' ? Math.min(N, 900) : N, x.kind === 'CD' ? .37 : (FACE[d.format] || .333) + .045);
-    turn.append(a);
-    addHub(turn, d, x, size);
-    plate.append(turn, b);
+  disc.style.visibility = sleeve.style.visibility = 'hidden';
+  for (const el of [disc, sleeve]) el.getAnimations().forEach(a => a.cancel());
+  const moves = [], began = performance.now();
+  if (!calm) {
+    stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
+    const way = flyFrom(jacket, cover);
+    moves.push(jacket.animate(springy(1, k => fly(way, k)), { duration: 800 }).finished);
+  }
+  for (const [rank, i] of order.entries()) {
+    const x = list[i], el = stage.children[i + 1], plate = await ready[rank], [roll] = plate.children, turn = roll.firstChild;
     el.append(plate);
+    turn.querySelectorAll('.hub img').forEach(img => img.fit?.());
     if (list.length > 1) {
       const p = document.createElement('p'), alone = list.filter(y => y.kind === x.kind).length < 2;
       p.textContent = (alone ? x.kind : `${x.kind} ${x.n}`) + (x.kind === 'CD' || !x.letters.length ? '' : ` · ${x.letters.length > 1 ? 'faces' : 'face'} ${x.letters.join(' et ')}`);
       el.append(p);
     }
-    if (i === lead) {            // la pochette glisse à gauche dès que le premier disque est prêt
-      stage.style.visibility = '';
-      disc.style.visibility = sleeve.style.visibility = 'hidden';
-      if (!calm) {
-        stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
-        moves.push(jacket.animate([{ transform: flyFrom(jacket, cover) }, { transform: 'none' }], { duration: 620, easing: EASE }).finished);
-      }
-    }
-    el.style.visibility = '';
-    if (!calm) {
-      const s = turn.animate(TURN, spinFor(x));
-      if (i === lead) s.currentTime = wax.getAnimations()[0]?.currentTime || 0;
-      // chaque disque part de derrière la pochette et roule jusqu'à sa place
-      moves.push(plate.animate([{ transform: flyFrom(plate, from) }, { transform: 'none' }],
-        { duration: 640 + 90 * i, easing: EASE, fill: 'backwards' }).finished);
-      el.children[1]?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 480, fill: 'backwards' });
-      await pause(i === lead ? 60 : 40);
-    }
+    if (calm) continue;
+    turn.animate(TURN, spinFor(x)).currentTime = wax.getAnimations()[0]?.currentTime || 0;
+    // dessiné trop tard pour partir avec les autres : il sort de derrière la pochette, où qu'elle soit
+    const late = performance.now() - began > 150, j = late && jacket.getBoundingClientRect();
+    const way = flyFrom(plate, late ? new DOMRect(j.x + j.width * .01, j.y + j.height * .0275, j.width * .945, j.height * .945) : from);
+    // il roule vraiment : un tour complet pour une circonférence parcourue
+    const angle = -way[0] / (size / 2), o = { duration: 860 + 40 * rank };   // tous partent ensemble, les plus lointains arrivent en dernier
+    roll.style.transform = `rotate(${angle}rad)`;
+    roll.animate(springy(.78, k => `rotate(${angle * k}rad)`), o);
+    moves.push(plate.animate(springy(.78, k => fly(way, k)), o).finished);
+    el.children[1]?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 420, fill: 'backwards' });
   }
   await Promise.all(moves).catch(() => {});
   moving = false;
@@ -865,27 +948,30 @@ async function closeDiscs() {
   if (moving || stage.hidden) return;
   moving = true;
   if (!calm) {
-    const to = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), o = { duration: 460, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' };
-    const [jacket, ...rest] = stage.children;
+    const to = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), o = { duration: 480, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' };
+    const [jacket, ...rest] = stage.children, ways = rest.map(el => flyFrom(el.firstChild, to)), home = flyFrom(jacket, cover);
     stage.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], o);
-    await Promise.all([jacket.animate([{ transform: 'none' }, { transform: flyFrom(jacket, cover) }], o).finished,
+    await Promise.all([jacket.animate([{ transform: fly(home, 1) }, { transform: fly(home, 0) }], o).finished,
       ...rest.map((el, i) => {
+        const plate = el.firstChild, roll = plate.firstChild;
         el.children[1]?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' });
-        if (i !== lead) el.firstChild.animate([{ opacity: 1 }, { opacity: 1, offset: .75 }, { opacity: 0 }], o);
-        return el.firstChild.animate([{ transform: 'none' }, { transform: flyFrom(el.firstChild, to) }], o).finished;
+        if (i !== lead) plate.animate([{ opacity: 1 }, { opacity: 1, offset: .75 }, { opacity: 0 }], o);
+        roll.animate([{ transform: roll.style.transform || 'rotate(0rad)' }, { transform: 'rotate(0rad)' }], o);
+        return plate.animate([{ transform: fly(ways[i], 1) }, { transform: fly(ways[i], 0) }], o).finished;
       })]).catch(() => {});
   }
   disc.style.visibility = sleeve.style.visibility = '';
   stage.hidden = true;
-  stage.replaceChildren();       // libère la mémoire des dessins
-  stage.getAnimations().forEach(a => a.cancel());   // sinon le fond resterait transparent la fois suivante
+  stage.getAnimations({ subtree: true }).forEach(a => a.cancel());   // sinon le fond resterait transparent la fois suivante
+  if (stage.children.length - 1 > FEW) plates.clear();
+  stage.replaceChildren();
   moving = false;
 }
 // à la souris, la molette fait défiler la ligne
 stage.addEventListener('wheel', e => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); stage.scrollLeft += e.deltaMode ? e.deltaY * 30 : e.deltaY; }
 }, { passive: false });
-addEventListener('resize', () => { if (stage.hidden) return;
+addEventListener('resize', () => { if (stage.hidden) { plates.clear(); return; }
   sizeDiscs();
   stage.querySelectorAll('.hub img').forEach(img => img.fit?.());
 });
