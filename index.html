@@ -133,7 +133,8 @@
   .roll, .turn { position: absolute; inset: 0; will-change: transform; }
   .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .vinyl p { position: absolute; top: 100%; left: 0; width: var(--v); padding-top: 10px; text-align: center; white-space: nowrap; font-size: 14px; color: #98989f; }
-  .hub { position: absolute; border-radius: 50%; overflow: hidden; background: #1b1b1d; color: #fff; }
+  .hub { position: absolute; border-radius: 50%; overflow: hidden; color: #fff; }
+  .hub.drawn { background: #1b1b1d; }
   .hub img { position: absolute; max-width: none; }
   .hub.drawn img { inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .hub.drawn::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.42); }
@@ -533,6 +534,7 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
   const img = g.getImageData(0, 0, N, N), px = img.data, out = h.createImageData(N, N), lx = out.data;
   const lobe = (d, w) => { d = Math.abs(d) % Math.PI; if (d > Math.PI / 2) d = Math.PI - d; return Math.exp(-((d / w) ** 2)); };
   const spin = rnd() * 6;
+  const FREE = IN - .045;        // rien sur l'étiquette : la lumière s'arrête à son bord
   // éclats qui tournent avec le disque : [angle, largeur, force], espacés irrégulièrement
   const marks = [[.3, .15, 1], [1.45, .05, .8], [2.5, .22, .7], [3.75, .07, 1], [4.6, .16, .85], [5.6, .05, .7]];
   const ray = a => marks.reduce((sum, [c, w, f]) => {
@@ -569,7 +571,7 @@ function paintDisc(wax, light, info, seed, parts, N, IN = .37) {
     const lo = dark || bare ? 0 : Math.max(0, .17 - .2 * Math.cos(a + .6)) * (pale ? .6 : 1) * (1 - hi);
     const sum = hi + lo || 1;
     lx[i] = glow[0] * hi / sum; lx[i + 1] = glow[1] * hi / sum; lx[i + 2] = glow[2] * hi / sum;
-    lx[i + 3] = (hi + lo) * 255 * Math.min(1, R - rr);
+    lx[i + 3] = (hi + lo) * 255 * Math.min(1, R - rr) * Math.max(0, Math.min(1, rr - R * FREE + .5));
   }
   g.putImageData(img, 0, 0);
   h.putImageData(out, 0, 0);
