@@ -75,7 +75,7 @@
   #card { --d: min(64vw, 50vh, 460px); position: fixed; inset: 0; z-index: 10; display: flex;
           flex-direction: column; gap: calc(var(--d) * .07); cursor: pointer;
           padding: calc(env(safe-area-inset-top) + 64px) 8vw calc(env(safe-area-inset-bottom) + 24px);
-          background: #0f0f0f; overflow: hidden auto; outline: none; }
+          background: #000000; overflow: hidden auto; outline: none; }
   #card[hidden] { display: none; }
   #card::before, #card::after { content: ""; margin: auto; }   /* centre la fiche si elle est courte */
   #art { position: relative; flex: none; width: calc(var(--d) * 1.215); height: var(--d); }
@@ -142,7 +142,7 @@
              text-shadow: 0 1px 2px rgba(0,0,0,.6); }
   .hub .up { bottom: 59%; max-height: 30%; } .hub .down { top: 60%; }
   .hub b { display: block; }
-  .hole { position: absolute; border-radius: 50%; background: #0f0f0f; box-shadow: inset 0 1px 2px #000, 0 0 0 1px rgba(255,255,255,.12); }
+  .hole { position: absolute; border-radius: 50%; background: #000000; box-shadow: inset 0 1px 2px #000, 0 0 0 1px rgba(255,255,255,.12); }
   @media (orientation: landscape) {
     #card { --d: min(38vw, 74vh, 520px); flex-direction: row; align-items: center; gap: 4vw;
             padding: 16px calc(env(safe-area-inset-right) + 72px) 16px calc(env(safe-area-inset-left) + 24px); }
@@ -725,7 +725,7 @@ function openCard(i) {
   card.focus({ preventScroll: true });
   if (calm) return;
   const start = fromFlow();
-  card.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 260 });
+  card.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#000000' }], { duration: 260 });
   sleeve.animate([{ transform: start }, { transform: 'none' }], { duration: 480, easing: EASE });
   for (const el of [$('text'), $('close')])
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 220, fill: 'backwards' });
@@ -750,7 +750,7 @@ async function closeCard() {
     }
     disc.style.visibility = 'hidden';
     const end = fromFlow(), p = { duration: 340, easing: EASE, fill: 'forwards' };
-    card.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], p);
+    card.animate([{ backgroundColor: '#000000' }, { backgroundColor: 'transparent' }], p);
     await sleeve.animate([{ transform: 'none' }, { transform: end }], p).finished.catch(() => {});
   }
   card.hidden = true;
@@ -913,14 +913,14 @@ async function openDiscs() {
     e.style.zIndex = i === lead ? 15 : 14 - i;
     return e;
   }));
-  stage.style.backgroundColor = '#0f0f0f';
+  stage.style.backgroundColor = '#000000';
   stage.hidden = false;
   stage.scrollLeft = 0;
   disc.style.visibility = sleeve.style.visibility = 'hidden';
   for (const el of [disc, sleeve]) el.getAnimations().forEach(a => a.cancel());
   const moves = [], began = performance.now();
   if (!calm) {
-    stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#0f0f0f' }], { duration: 380 });
+    stage.animate([{ backgroundColor: 'transparent' }, { backgroundColor: '#000000' }], { duration: 380 });
     const way = flyFrom(jacket, cover);
     moves.push(jacket.animate(springy(1, k => fly(way, k)), { duration: 800 }).finished);
   }
@@ -954,7 +954,7 @@ async function closeDiscs() {
   if (!calm) {
     const to = disc.getBoundingClientRect(), cover = sleeve.getBoundingClientRect(), o = { duration: 480, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' };
     const [jacket, ...rest] = stage.children, ways = rest.map(el => flyFrom(el.firstChild, to)), home = flyFrom(jacket, cover);
-    stage.animate([{ backgroundColor: '#0f0f0f' }, { backgroundColor: 'transparent' }], o);
+    stage.animate([{ backgroundColor: '#000000' }, { backgroundColor: 'transparent' }], o);
     await Promise.all([jacket.animate([{ transform: fly(home, 1) }, { transform: fly(home, 0) }], o).finished,
       ...rest.map((el, i) => {
         const plate = el.firstChild, roll = plate.firstChild;
