@@ -130,7 +130,7 @@
   /* garde une marge à droite quand la ligne défile */
   #discs.long .vinyl:last-child { border-right: var(--pad) solid transparent; box-sizing: content-box; }
   .plate { position: relative; width: var(--v); height: var(--v); }
-  .turn { position: absolute; inset: 0; transform-origin: 50.3% 50%; will-change: transform; }
+  .turn { position: absolute; inset: 0; will-change: transform; }
   .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .vinyl p { position: absolute; top: 100%; left: 0; width: var(--v); padding-top: 10px; text-align: center; white-space: nowrap; font-size: 14px; color: #98989f; }
   .hub { position: absolute; border-radius: 50%; overflow: hidden; background: #1b1b1d; color: #fff; }
@@ -737,6 +737,14 @@ function discsOf(d) {
   return [...vinyls.map((f, i) => make('Vinyle', f, i)), ...cds.map((f, i) => make('CD', f, i))];
 }
 
+// Redresse la photo : « m » amène le bord de l'étiquette sur un cercle parfait et le trou pile au centre,
+// même si la photo est prise un peu de biais. Sans « m », un simple cercle (x, y, r) suffit.
+function fitLabel(img, p, half) {
+  const [a, b, c, d, e, f, g, h] = p.m || [1 / p.r, 0, -p.x / p.r, 0, 1 / p.r, -p.y / p.r, 0, 0];
+  const k = half * (a + e) / 2;                     // image posée presque à sa taille finale, pour rester nette
+  Object.assign(img.style, { left: '50%', top: '50%', width: p.w * k + 'px', height: p.h * k + 'px', transformOrigin: '0 0',
+    transform: `matrix3d(${[a * half / k, d * half / k, 0, g / k, b * half / k, e * half / k, 0, h / k, 0, 0, 1, 0, c * half, f * half, 0, 1].map(v => v.toFixed(9))})` });
+}
 // Étiquette centrale : la vraie photo si on l'a, sinon une étiquette dessinée avec la pochette
 function addHub(turn, d, x, size) {
   const cd = x.kind === 'CD', r = cd ? 1 : FACE[d.format] || .333, p = x.photo;
@@ -757,9 +765,10 @@ function addHub(turn, d, x, size) {
       hub.replaceChildren(...(d.cover ? [img] : []), up, down);
     };
     if (p) {
-      const img = new Image(), w = 2 * p.r;
+      const img = new Image();
       img.alt = ''; img.src = p.u; img.onerror = cd ? () => hub.remove() : drawn;
-      Object.assign(img.style, { width: pct(p.w / w), left: pct(-(p.x - p.r) / w), top: pct(-(p.y - p.r) / w) });
+      img.fit = () => fitLabel(img, p, stage.style.getPropertyValue('--v').slice(0, -2) * r / 2);
+      img.fit();
       hub.append(img);
       if (p.o) hole = p.o * r;
     } else drawn();
@@ -876,7 +885,10 @@ async function closeDiscs() {
 stage.addEventListener('wheel', e => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); stage.scrollLeft += e.deltaMode ? e.deltaY * 30 : e.deltaY; }
 }, { passive: false });
-addEventListener('resize', () => { if (!stage.hidden) sizeDiscs(); });
+addEventListener('resize', () => { if (stage.hidden) return;
+  sizeDiscs();
+  stage.querySelectorAll('.hub img').forEach(img => img.fit?.());
+});
 
 // ---------- Doigt et souris ----------
 let drag = null;
